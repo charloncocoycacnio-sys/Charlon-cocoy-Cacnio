@@ -1,0 +1,50 @@
+{
+  "entities": {
+    "UserProgress": {
+      "title": "User Progress",
+      "description": "Stores all game-related data for a specific user.",
+      "type": "object",
+      "properties": {
+        "gold": { "type": "number" },
+        "stage": { "type": "number" },
+        "enemiesKilled": { "type": "number" },
+        "playerEvolution": { "type": "number" },
+        "upgrades": {
+          "type": "object",
+          "properties": {
+            "attack": { "type": "number" },
+            "health": { "type": "number" },
+            "regen": { "type": "number" },
+            "crit": { "type": "number" }
+          }
+        },
+        "pets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "instanceId": { "type": "string" },
+              "name": { "type": "string" },
+              "level": { "type": "number" },
+              "evolutionStage": { "type": "number" },
+              "type": { "type": "string" },
+              "baseValue": { "type": "number" },
+              "rarity": { "type": "string" },
+              "owned": { "type": "boolean" }
+            }
+          }
+        },
+        "activePetId": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["gold", "stage", "enemiesKilled", "playerEvolution", "upgrades", "pets", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProgress",
+      "description": "User game save data."
+    }
+  }
+}
