@@ -238,6 +238,31 @@ const PET_CATALOG = [
   },
 ];
 
+const EQUIPMENT_CATALOG: Record<EquipmentSlot, Omit<Equipment, 'instanceId' | 'rarity' | 'level' | 'owned' | 'id'>[]> = {
+  weapon: [
+    { name: 'Stick of Doom', emoji: '🥢', slot: 'weapon', stats: { damage: 10 } },
+    { name: 'Wooden Sword', emoji: '🗡️', slot: 'weapon', stats: { damage: 25 } },
+    { name: 'Steel Blade', emoji: '⚔️', slot: 'weapon', stats: { damage: 60 } },
+    { name: 'Dragon Slayer', emoji: '🐲', slot: 'weapon', stats: { damage: 150 } },
+  ],
+  armor: [
+    { name: 'Tattered Rags', emoji: '👕', slot: 'armor', stats: { health: 50 } },
+    { name: 'Leather Tunic', emoji: '🧥', slot: 'armor', stats: { health: 150 } },
+    { name: 'Iron Plate', emoji: '🛡️', slot: 'armor', stats: { health: 400 } },
+    { name: 'Titanium Shell', emoji: '💎', slot: 'armor', stats: { health: 1000 } },
+  ],
+  helmet: [
+    { name: 'Straw Hat', emoji: '👒', slot: 'helmet', stats: { regen: 1 } },
+    { name: 'Iron Cap', emoji: '🪖', slot: 'helmet', stats: { health: 100, regen: 2 } },
+    { name: 'Knight Helmet', emoji: '🛡️', slot: 'helmet', stats: { health: 250, regen: 5 } },
+  ],
+  accessory: [
+    { name: 'Brass Ring', emoji: '💍', slot: 'accessory', stats: { critChance: 0.05 } },
+    { name: 'Lucky Charm', emoji: '🍀', slot: 'accessory', stats: { goldMult: 0.2 } },
+    { name: 'Ruby Amulet', emoji: '💎', slot: 'accessory', stats: { damage: 20, health: 100 } },
+  ]
+};
+
 // --- Types ---
 interface Entity {
   x: number;
@@ -271,6 +296,25 @@ interface Particle {
 
   // --- New Types ---
 type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
+type EquipmentSlot = 'weapon' | 'armor' | 'helmet' | 'accessory';
+
+interface Equipment {
+  id: string;
+  instanceId: string;
+  name: string;
+  emoji: string;
+  slot: EquipmentSlot;
+  rarity: Rarity;
+  level: number;
+  stats: {
+    damage?: number;
+    health?: number;
+    regen?: number;
+    critChance?: number;
+    goldMult?: number;
+  };
+  owned: boolean;
+}
 
 interface Pet {
   id: string;
@@ -459,6 +503,15 @@ function Game({ user }: { user: User }) {
     { id: 'slime', instanceId: 's1', name: 'Mini Slime', emoji: '💧', level: 1, abilityLevel: 1, evolutionStage: 0, type: 'damage', baseValue: 5, owned: true, rarity: 'common' },
   ]);
 
+  // --- Equipment State ---
+  const [equipment, setEquipment] = useState<Equipment[]>([]);
+  const [equipped, setEquipped] = useState<Record<EquipmentSlot, string | null>>({
+    weapon: null,
+    armor: null,
+    helmet: null,
+    accessory: null
+  });
+
   // --- Cloud Sync ---
   useEffect(() => {
     if (!user) return;
@@ -481,6 +534,8 @@ function Game({ user }: { user: User }) {
         }
         if (data.pets) setPets(data.pets);
         if (data.activePetId !== undefined) setActivePetId(data.activePetId);
+        if (data.equipment) setEquipment(data.equipment);
+        if (data.equipped) setEquipped(data.equipped);
       }
       setIsInitialLoad(false);
     }).catch(err => {
@@ -511,6 +566,8 @@ function Game({ user }: { user: User }) {
           },
           pets,
           activePetId,
+          equipment,
+          equipped,
           updatedAt: serverTimestamp()
         }, { merge: true });
       } catch (error) {
@@ -519,7 +576,7 @@ function Game({ user }: { user: User }) {
     }, 2000); // Save every 2 seconds if changes occur
 
     return () => clearTimeout(saveTimeout);
-  }, [gold, stage, enemiesKilled, playerEvolution, attackLv, healthLv, regenLv, critLv, pets, activePetId, isInitialLoad, user]);
+  }, [gold, stage, enemiesKilled, playerEvolution, attackLv, healthLv, regenLv, critLv, pets, activePetId, equipment, equipped, isInitialLoad, user]);
 
   useEffect(() => {
     if (summonResult) {
