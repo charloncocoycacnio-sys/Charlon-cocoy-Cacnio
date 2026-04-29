@@ -24,10 +24,43 @@ import {
   Sparkles,
   BookOpen,
   Info,
-  Map as MapIcon
+  X,
+  Map as MapIcon,
+  Cloud,
+  CloudOff,
+  RefreshCw,
+  AlertTriangle,
+  CheckCircle2
 } from 'lucide-react';
 import { auth, db, signInWithGoogle, logout, onAuthStateChanged, User } from './lib/firebase';
-import { doc, getDoc, setDoc, serverTimestamp, onSnapshot } from 'firebase/firestore';
+import { doc, getDoc, setDoc, serverTimestamp, onSnapshot, getDocFromServer } from 'firebase/firestore';
+
+// --- Error Handling Types ---
+enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  }
+}
 
 // --- Constants ---
 const TYPE_COLORS: Record<string, string> = {
@@ -37,11 +70,11 @@ const TYPE_COLORS: Record<string, string> = {
   defense: '#6366f1'
 };
 
-const RARITY_STYLES: Record<Rarity, { color: string, shadow: string, glow: string, bg: string }> = {
-  common: { color: '#71717a', shadow: 'shadow-zinc-500/20', glow: 'rgba(113, 113, 122, 0.4)', bg: 'bg-zinc-800' },
-  rare: { color: '#60a5fa', shadow: 'shadow-blue-500/30', glow: 'rgba(96, 165, 251, 0.5)', bg: 'bg-blue-900/20' },
-  epic: { color: '#a855f7', shadow: 'shadow-purple-500/40', glow: 'rgba(168, 85, 247, 0.6)', bg: 'bg-purple-900/20' },
-  legendary: { color: '#fbbf24', shadow: 'shadow-yellow-500/50', glow: 'rgba(251, 191, 36, 0.8)', bg: 'bg-amber-900/20' }
+const RARITY_STYLES: Record<Rarity, { color: string, shadow: string, glow: string, bg: string, border: string, pattern: string }> = {
+  common: { color: '#71717a', shadow: 'shadow-zinc-500/20', glow: 'rgba(113, 113, 122, 0.4)', bg: 'bg-zinc-800', border: 'border-zinc-700', pattern: 'bg-zinc-700/10' },
+  rare: { color: '#60a5fa', shadow: 'shadow-blue-500/30', glow: 'rgba(96, 165, 251, 0.5)', bg: 'bg-blue-950/60', border: 'border-blue-500/60', pattern: 'bg-blue-400/5' },
+  epic: { color: '#a855f7', shadow: 'shadow-purple-500/40', glow: 'rgba(168, 85, 247, 0.6)', bg: 'bg-purple-950/60', border: 'border-purple-500/60', pattern: 'bg-purple-400/5' },
+  legendary: { color: '#fbbf24', shadow: 'shadow-yellow-500/50', glow: 'rgba(251, 191, 36, 0.8)', bg: 'bg-amber-950/60', border: 'border-amber-500/60', pattern: 'bg-amber-400/5' }
 };
 
 const WORLD_MAP = [
@@ -240,26 +273,26 @@ const PET_CATALOG = [
 
 const EQUIPMENT_CATALOG: Record<EquipmentSlot, Omit<Equipment, 'instanceId' | 'rarity' | 'level' | 'owned' | 'id'>[]> = {
   weapon: [
-    { name: 'Stick of Doom', emoji: '🥢', slot: 'weapon', stats: { damage: 10 } },
-    { name: 'Wooden Sword', emoji: '🗡️', slot: 'weapon', stats: { damage: 25 } },
-    { name: 'Steel Blade', emoji: '⚔️', slot: 'weapon', stats: { damage: 60 } },
-    { name: 'Dragon Slayer', emoji: '🐲', slot: 'weapon', stats: { damage: 150 } },
+    { name: 'Stick of Doom', emoji: '🥢', slot: 'weapon', stats: { damage: 10, speed: 1 } },
+    { name: 'Wooden Sword', emoji: '🗡️', slot: 'weapon', stats: { damage: 25, speed: 2 } },
+    { name: 'Steel Blade', emoji: '⚔️', slot: 'weapon', stats: { damage: 60, speed: 5 } },
+    { name: 'Dragon Slayer', emoji: '🐲', slot: 'weapon', stats: { damage: 150, speed: 10 } },
   ],
   armor: [
-    { name: 'Tattered Rags', emoji: '👕', slot: 'armor', stats: { health: 50 } },
-    { name: 'Leather Tunic', emoji: '🧥', slot: 'armor', stats: { health: 150 } },
-    { name: 'Iron Plate', emoji: '🛡️', slot: 'armor', stats: { health: 400 } },
-    { name: 'Titanium Shell', emoji: '💎', slot: 'armor', stats: { health: 1000 } },
+    { name: 'Tattered Rags', emoji: '👕', slot: 'armor', stats: { health: 50, speed: -1 } },
+    { name: 'Leather Tunic', emoji: '🧥', slot: 'armor', stats: { health: 150, speed: 1 } },
+    { name: 'Iron Plate', emoji: '🛡️', slot: 'armor', stats: { health: 400, speed: -5 } },
+    { name: 'Titanium Shell', emoji: '💎', slot: 'armor', stats: { health: 1000, speed: -10 } },
   ],
   helmet: [
-    { name: 'Straw Hat', emoji: '👒', slot: 'helmet', stats: { regen: 1 } },
-    { name: 'Iron Cap', emoji: '🪖', slot: 'helmet', stats: { health: 100, regen: 2 } },
-    { name: 'Knight Helmet', emoji: '🛡️', slot: 'helmet', stats: { health: 250, regen: 5 } },
+    { name: 'Straw Hat', emoji: '👒', slot: 'helmet', stats: { regen: 1, speed: 2 } },
+    { name: 'Iron Cap', emoji: '🪖', slot: 'helmet', stats: { health: 100, regen: 2, speed: 0 } },
+    { name: 'Knight Helmet', emoji: '🛡️', slot: 'helmet', stats: { health: 250, regen: 5, speed: -2 } },
   ],
   accessory: [
-    { name: 'Brass Ring', emoji: '💍', slot: 'accessory', stats: { critChance: 0.05 } },
-    { name: 'Lucky Charm', emoji: '🍀', slot: 'accessory', stats: { goldMult: 0.2 } },
-    { name: 'Ruby Amulet', emoji: '💎', slot: 'accessory', stats: { damage: 20, health: 100 } },
+    { name: 'Brass Ring', emoji: '💍', slot: 'accessory', stats: { critChance: 0.05, speed: 1 } },
+    { name: 'Lucky Charm', emoji: '🍀', slot: 'accessory', stats: { goldMult: 0.2, speed: 3 } },
+    { name: 'Ruby Amulet', emoji: '💎', slot: 'accessory', stats: { damage: 20, health: 100, speed: 2 } },
   ]
 };
 
@@ -312,6 +345,7 @@ interface Equipment {
     regen?: number;
     critChance?: number;
     goldMult?: number;
+    speed?: number;
   };
   owned: boolean;
 }
@@ -322,16 +356,35 @@ interface Pet {
   name: string;
   emoji: string;
   level: number;
-  abilityLevel: number; // New field
-  evolutionStage: number; // 0 = Base, 1 = Evolved, 2 = Ascended
+  abilityLevel: number;
+  evolutionStage: number;
   type: 'damage' | 'gold' | 'regen';
   baseValue: number;
   rarity: Rarity;
   owned: boolean;
   abilityName?: string;
-  abilityCooldown?: number; // In seconds
-  abilityDuration?: number; // In seconds
+  abilityCooldown?: number;
+  abilityDuration?: number;
 }
+
+interface Quest {
+  id: string;
+  title: string;
+  description: string;
+  goal: number;
+  current: number;
+  rewardType: 'gold' | 'gems' | 'materials';
+  rewardAmount: number;
+  type: 'kill' | 'gold' | 'stage' | 'summon';
+  claimed: boolean;
+}
+
+const DAILY_QUESTS_TEMPLATES: Omit<Quest, 'current' | 'claimed'>[] = [
+  { id: 'kill_50', title: 'Monster Hunter', description: 'Kill 50 monsters', goal: 50, type: 'kill', rewardType: 'gold', rewardAmount: 2000 },
+  { id: 'earn_5k', title: 'Wealthy Merchant', description: 'Earn 5,000 Gold', goal: 5000, type: 'gold', rewardType: 'gems', rewardAmount: 10 },
+  { id: 'summon_1', title: 'Summoner', description: 'Perform 1 Summon', goal: 1, type: 'summon', rewardType: 'materials', rewardAmount: 5 },
+  { id: 'climb_3', title: 'Tough Climber', description: 'Advance 3 Stages', goal: 3, type: 'stage', rewardType: 'gold', rewardAmount: 5000 },
+];
 
 // --- Helpers ---
 const formatNumber = (num: number) => {
@@ -343,7 +396,6 @@ const formatNumber = (num: number) => {
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -477,6 +529,7 @@ function Game({ user }: { user: User }) {
   const [summonResult, setSummonResult] = useState<(Pet & { isNew?: boolean }) | null>(null);
   const [evolvingPetId, setEvolvingPetId] = useState<string | null>(null);
   const [isInitialLoad, setIsInitialLoad] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [bossAlert, setBossAlert] = useState<string | null>(null);
   const [activeBossId, setActiveBossId] = useState<string | null>(null);
@@ -487,9 +540,20 @@ function Game({ user }: { user: User }) {
 
   // --- Game State ---
   const [gold, setGold] = useState(100);
+  const [gems, setGems] = useState(0);
+  const [materials, setMaterials] = useState(0);
   const [stage, setStage] = useState(1);
   const [enemiesKilled, setEnemiesKilled] = useState(0);
   const [playerEvolution, setPlayerEvolution] = useState(0);
+  
+  // --- Quest State ---
+  const [quests, setQuests] = useState<Quest[]>([]);
+  const [lastQuestReset, setLastQuestReset] = useState<number>(0);
+  const [startingStage, setStartingStage] = useState<number>(1);
+  const [startingGold, setStartingGold] = useState<number>(100);
+  const [startingSummons, setStartingSummons] = useState<number>(0);
+  const [sessionEnemiesKilled, setSessionEnemiesKilled] = useState<number>(0);
+  const [totalSummons, setTotalSummons] = useState<number>(0);
   
   // Upgrade Levels
   const [attackLv, setAttackLv] = useState(1);
@@ -518,6 +582,18 @@ function Game({ user }: { user: User }) {
 
     const docRef = doc(db, 'users', user.uid);
     
+    // Test Connection
+    const testConnection = async () => {
+      try {
+        await getDocFromServer(doc(db, 'test', 'connection'));
+      } catch (error) {
+        if(error instanceof Error && error.message.includes('the client is offline')) {
+          setCloudError("You are offline. Progress may not be saved to cloud.");
+        }
+      }
+    };
+    testConnection();
+
     // Initial fetch
     getDoc(docRef).then((docSnap) => {
       if (docSnap.exists()) {
@@ -535,26 +611,62 @@ function Game({ user }: { user: User }) {
         if (data.pets) setPets(data.pets);
         if (data.activePetId !== undefined) setActivePetId(data.activePetId);
         if (data.equipment) setEquipment(data.equipment);
-        if (data.equipped) setEquipped(data.equipped);
+        if (data.equipped) {
+          setEquipped({
+            weapon: data.equipped.weapon || null,
+            armor: data.equipped.armor || null,
+            helmet: data.equipped.helmet || null,
+            accessory: data.equipped.accessory || null
+          });
+        }
+        if (data.gems) setGems(data.gems);
+        if (data.materials) setMaterials(data.materials);
+        if (data.quests) setQuests(data.quests);
+        if (data.lastQuestReset) setLastQuestReset(data.lastQuestReset);
+        if (data.totalSummons) setTotalSummons(data.totalSummons);
       }
       setIsInitialLoad(false);
     }).catch(err => {
-      console.error('Error fetching data:', err);
-      setCloudError('Failed to load save data. Using local progress.');
+      handleFirestoreError(err, OperationType.GET, `users/${user.uid}`);
       setIsInitialLoad(false);
     });
   }, [user]);
 
-  const [isRevealed, setIsRevealed] = useState(false);
+  // --- Quest Logic ---
+  useEffect(() => {
+    if (isInitialLoad) return;
+
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+
+    if (lastQuestReset < today) {
+      // Reset Quests
+      const newQuests: Quest[] = DAILY_QUESTS_TEMPLATES.map(t => ({
+        ...t,
+        current: 0,
+        claimed: false
+      }));
+      setQuests(newQuests);
+      setLastQuestReset(today);
+      setStartingStage(stage);
+      setStartingGold(gold);
+      setStartingSummons(totalSummons);
+      setSessionEnemiesKilled(0);
+    }
+  }, [isInitialLoad, lastQuestReset, stage, gold, totalSummons]);
 
   // Auto-save logic
   useEffect(() => {
     if (isInitialLoad || !user) return;
 
     const saveTimeout = setTimeout(async () => {
+      setIsSaving(true);
+      setCloudError(null);
       try {
         await setDoc(doc(db, 'users', user.uid), {
           gold,
+          gems,
+          materials,
           stage,
           enemiesKilled,
           playerEvolution,
@@ -568,15 +680,20 @@ function Game({ user }: { user: User }) {
           activePetId,
           equipment,
           equipped,
+          quests,
+          lastQuestReset,
+          totalSummons,
           updatedAt: serverTimestamp()
         }, { merge: true });
+        setIsSaving(false);
       } catch (error) {
-        console.error('Error saving to cloud:', error);
+        setIsSaving(false);
+        handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
       }
     }, 2000); // Save every 2 seconds if changes occur
 
     return () => clearTimeout(saveTimeout);
-  }, [gold, stage, enemiesKilled, playerEvolution, attackLv, healthLv, regenLv, critLv, pets, activePetId, equipment, equipped, isInitialLoad, user]);
+  }, [gold, gems, materials, stage, enemiesKilled, playerEvolution, attackLv, healthLv, regenLv, critLv, pets, activePetId, equipment, equipped, quests, lastQuestReset, totalSummons, isInitialLoad, user]);
 
   useEffect(() => {
     if (summonResult) {
@@ -598,8 +715,31 @@ function Game({ user }: { user: User }) {
       case 'rare': return 'text-blue-400';
       case 'epic': return 'text-purple-400';
       case 'legendary': return 'text-amber-400';
-      default: return 'text-zinc-400';
+      default: return 'text-zinc-600';
     }
+  };
+
+  const handleFirestoreError = (error: unknown, operationType: OperationType, path: string | null) => {
+    const errInfo: FirestoreErrorInfo = {
+      error: error instanceof Error ? error.message : String(error),
+      authInfo: {
+        userId: user?.uid,
+        email: user?.email,
+        emailVerified: user?.emailVerified,
+        isAnonymous: user?.isAnonymous,
+        tenantId: user?.tenantId,
+        providerInfo: user?.providerData?.map(provider => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || []
+      },
+      operationType,
+      path
+    };
+    const errorJson = JSON.stringify(errInfo);
+    console.error('Firestore Error: ', errorJson);
+    setCloudError('Cloud Sync Failed: ' + (error instanceof Error ? error.message : 'Unknown error'));
+    throw new Error(errorJson);
   };
 
   const activePet = useMemo(() => pets.find(p => p.instanceId === activePetId), [pets, activePetId]);
@@ -656,6 +796,29 @@ function Game({ user }: { user: User }) {
         if (activePet.type === 'regen') petRegenBonus = activePet.baseValue * activePet.level * mult;
       }
 
+      // Equipment Bonuses
+      let eqDamage = 0;
+      let eqHealth = 0;
+      let eqRegen = 0;
+      let eqCrit = 0;
+      let eqGold = 0;
+      let eqSpeed = 0;
+
+      Object.values(equipped).forEach(instanceId => {
+        if (!instanceId) return;
+        const item = equipment.find(e => e.instanceId === instanceId);
+        if (item) {
+          const rMult = rarityMult(item.rarity);
+          const lMult = Math.pow(1.1, item.level - 1);
+          if (item.stats.damage) eqDamage += item.stats.damage * rMult * lMult;
+          if (item.stats.health) eqHealth += item.stats.health * rMult * lMult;
+          if (item.stats.regen) eqRegen += item.stats.regen * rMult * lMult;
+          if (item.stats.critChance) eqCrit += item.stats.critChance * rMult * lMult;
+          if (item.stats.goldMult) eqGold += item.stats.goldMult * rMult * lMult;
+          if (item.stats.speed) eqSpeed += item.stats.speed * rMult * lMult;
+        }
+      });
+
       // Ability Modifiers
       let abilityDmgMult = 1;
       let abilityGoldMult = 1;
@@ -686,14 +849,15 @@ function Game({ user }: { user: User }) {
       }
 
       return {
-        damage: (((10 + (attackLv - 1) * 5 * Math.pow(1.1, attackLv / 10)) + petDamageBonus * petDmgMult) * abilityDmgMult),
-        maxHp: 100 + (healthLv - 1) * 20 * Math.pow(1.05, healthLv / 10),
-        regen: (((regenLv - 1) * 0.5) + petRegenBonus) * regenMult * abilityRegenMult,
-        critChance: (Math.min(0.8, 0.05 + (critLv - 1) * 0.01) * critMult) + abilityCritFlat,
-        goldMult: abilityGoldMult,
-        dmgTakenMult: abilityDmgTakenMult
+        damage: (((10 + (attackLv - 1) * 5 * Math.pow(1.1, attackLv / 10)) + petDamageBonus * petDmgMult + eqDamage) * abilityDmgMult),
+        maxHp: (100 + (healthLv - 1) * 20 * Math.pow(1.05, healthLv / 10) + eqHealth),
+        regen: (((regenLv - 1) * 0.5) + petRegenBonus + eqRegen) * regenMult * abilityRegenMult,
+        critChance: (Math.min(0.8, 0.05 + (critLv - 1) * 0.01 + eqCrit) * critMult) + abilityCritFlat,
+        goldMult: (abilityGoldMult + eqGold),
+        dmgTakenMult: abilityDmgTakenMult,
+        speed: eqSpeed
       };
-    }, [attackLv, healthLv, regenLv, critLv, activePet, activeBossId, activeAbility]); // activeBossId triggers re-calc when boss appears/dies
+    }, [attackLv, healthLv, regenLv, critLv, activePet, activeBossId, activeAbility, equipment, equipped]); // activeBossId triggers re-calc when boss appears/dies
 
   const getPetUpgradeCost = (pet: Pet) => {
     const base = pet.owned ? 200 : 500;
@@ -744,7 +908,7 @@ function Game({ user }: { user: User }) {
         hp: bossHp,
         maxHp: bossHp,
         state: 'running',
-        color: '#fbbf24',
+        color: currentWorld.id === 'frozen' ? '#bae6fd' : currentWorld.id === 'volcano' ? '#f59e0b' : '#fbbf24',
         isBoss: true,
         bossName: boss.name,
         mana: 0
@@ -759,13 +923,24 @@ function Game({ user }: { user: User }) {
     const types: ('grunt' | 'brute' | 'ninja')[] = ['grunt', 'brute', 'ninja'];
     const type = types[Math.floor(Math.random() * types.length)];
     
+    let color = '#f87171';
+    if (currentWorld.id === 'frozen') {
+      color = type === 'brute' ? '#7dd3fc' : type === 'ninja' ? '#0ea5e9' : '#bae6fd';
+    } else if (currentWorld.id === 'volcano') {
+      color = type === 'brute' ? '#ef4444' : type === 'ninja' ? '#ea580c' : '#f97316';
+    } else if (currentWorld.id === 'forest') {
+      color = type === 'brute' ? '#166534' : type === 'ninja' ? '#10b981' : '#22c55e';
+    } else if (currentWorld.id === 'void') {
+      color = type === 'brute' ? '#7c3aed' : type === 'ninja' ? '#6366f1' : '#a855f7';
+    }
+
     enemiesRef.current.push({
       x: 800 + Math.random() * 100,
       y: 0,
       hp: enemyHp,
       maxHp: enemyHp,
       state: 'running',
-      color: type === 'brute' ? '#ef4444' : type === 'ninja' ? '#a855f7' : '#f87171'
+      color: color
     });
   };
 
@@ -881,6 +1056,7 @@ function Game({ user }: { user: User }) {
         setActiveBossId(null);
       }
 
+      setSessionEnemiesKilled(prev => prev + 1);
       setEnemiesKilled(k => {
         const nextKills = k + 1;
         // Boss counts as the final kill of the stage anyway
@@ -960,6 +1136,13 @@ function Game({ user }: { user: User }) {
   };
 
   const drawPet = (ctx: CanvasRenderingContext2D, px: number, py: number, pet: Pet, time: number) => {
+    ctx.save();
+    // Scale pet
+    const pScale = 0.6;
+    ctx.translate(px, py);
+    ctx.scale(pScale, pScale);
+    ctx.translate(-px, -py);
+
     const x = px - 45;
     let y = py - 45 + Math.sin(time * 0.005) * 12;
     
@@ -981,6 +1164,26 @@ function Game({ user }: { user: User }) {
     ctx.beginPath();
     ctx.arc(0, 0, 35 * pulse, 0, Math.PI * 2);
     ctx.fill();
+
+    // Evolution Effects
+    if (pet.evolutionStage > 0) {
+      const orbitCount = pet.evolutionStage * 4;
+      const radius = 32 + Math.sin(time * 0.004) * 4;
+      ctx.save();
+      ctx.rotate(time * 0.002);
+      for (let i = 0; i < orbitCount; i++) {
+        const angle = (i / orbitCount) * Math.PI * 2;
+        const sx = Math.cos(angle) * radius;
+        const sy = Math.sin(angle) * radius;
+        ctx.fillStyle = pet.evolutionStage === 1 ? '#fbbf24' : '#ffffff';
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = ctx.fillStyle;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
 
     // Active Ability Ring
     if (isAbilityActive) {
@@ -1265,11 +1468,12 @@ function Game({ user }: { user: User }) {
     ctx.restore();
   };
 
-  const drawKnight = (ctx: CanvasRenderingContext2D, x: number, y: number, color: string, state: string, time: number, isBoss: boolean = false) => {
+  const drawKnight = (ctx: CanvasRenderingContext2D, x: number, y: number, color: string, state: string, time: number, isBoss: boolean = false, equippedItems?: Record<string, Equipment | null>) => {
     ctx.save();
     
-    // Scaling for bosses
-    const scale = isBoss ? 2.5 : 1;
+    // Scaling (Player & Enemy scaling down)
+    const baseScale = 0.6;
+    const scale = isBoss ? baseScale * 1.8 : baseScale;
     ctx.translate(x, ctx.canvas.height * 0.65);
     ctx.scale(scale, scale);
     ctx.translate(-x, -(ctx.canvas.height * 0.65));
@@ -1302,6 +1506,25 @@ function Game({ user }: { user: User }) {
     const groundY = ctx.canvas.height * 0.65;
     const baseY = groundY - 70 - bob;
 
+    // --- RARITY AURAS (Behind character) ---
+    if (equippedItems) {
+      Object.values(equippedItems).forEach(item => {
+        if (!item) return;
+        if (item.rarity === 'legendary' || item.rarity === 'epic' || item.rarity === 'rare') {
+          ctx.save();
+          const rStyle = RARITY_STYLES[item.rarity];
+          ctx.globalAlpha = 0.15 + Math.sin(time * 0.003) * 0.05;
+          ctx.shadowBlur = 30;
+          ctx.shadowColor = rStyle.color;
+          ctx.fillStyle = rStyle.color;
+          ctx.beginPath();
+          ctx.ellipse(x, baseY + 20, 35, 60, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      });
+    }
+
     // Shadow
     ctx.fillStyle = 'rgba(0,0,0,0.4)';
     ctx.beginPath();
@@ -1312,6 +1535,38 @@ function Game({ user }: { user: User }) {
     if (isBoss) {
       ctx.shadowBlur = 40;
       ctx.shadowColor = primaryColor;
+    }
+
+    // 0. AURA EFFECT (Behind everything)
+    const highestRarity = (['weapon', 'armor', 'helmet', 'accessory'] as EquipmentSlot[]).reduce((top, slot) => {
+      const item = equippedItems?.[slot];
+      const rRank: Record<string, number> = { legendary: 4, epic: 3, rare: 2, common: 1 };
+      if (!item) return top;
+      return (rRank[item.rarity] || 1) > (rRank[top] || 1) ? item.rarity : top;
+    }, 'common');
+
+    if (highestRarity !== 'common' && !isEnemy) {
+      ctx.save();
+      const auraColor = highestRarity === 'legendary' ? '#fbbf24' : 
+                         highestRarity === 'epic' ? '#a855f7' : '#60a5fa';
+      ctx.globalAlpha = 0.1 + Math.sin(time * 0.003) * 0.05;
+      ctx.shadowBlur = highestRarity === 'legendary' ? 40 : 20;
+      ctx.shadowColor = auraColor;
+      ctx.fillStyle = auraColor;
+      ctx.beginPath();
+      ctx.arc(x, baseY + 20, 40, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      
+      // Floating particles around player
+      if (highestRarity === 'legendary' && Math.random() < 0.1) {
+        const px = x + (Math.random() - 0.5) * 80;
+        const py = baseY + 20 + (Math.random() - 0.5) * 80;
+        ctx.fillStyle = auraColor;
+        ctx.beginPath();
+        ctx.arc(px, py, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // 1. BACK CAPE (For Player & Boss)
@@ -1342,15 +1597,33 @@ function Game({ user }: { user: User }) {
     ctx.stroke();
 
     // 3. TORSO (Breastplate)
+    const armorItem = equippedItems?.armor;
+    const armorRarity = armorItem?.rarity || 'common';
+    const armorColor = armorRarity === 'legendary' ? '#fbbf24' : 
+                       armorRarity === 'epic' ? '#a855f7' : 
+                       armorRarity === 'rare' ? '#60a5fa' : primaryColor;
+
     const armorGrad = ctx.createLinearGradient(x - 18, baseY, x + 18, baseY + 45);
-    armorGrad.addColorStop(0, primaryColor);
+    armorGrad.addColorStop(0, armorColor);
     armorGrad.addColorStop(0.5, '#475569');
-    armorGrad.addColorStop(1, primaryColor);
+    armorGrad.addColorStop(1, armorColor);
     
     ctx.fillStyle = armorGrad;
     ctx.beginPath();
     ctx.roundRect(x - 20, baseY + 5, 40, 42, [10, 10, 4, 4]);
     ctx.fill();
+    
+    // Legendary Armor Aura
+    if (armorRarity === 'legendary') {
+      ctx.save();
+      ctx.globalAlpha = 0.2 + Math.sin(time * 0.005) * 0.1;
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(x - 24, baseY + 1, 48, 50, [14, 14, 8, 8]);
+      ctx.stroke();
+      ctx.restore();
+    }
     
     // Chest Plate Segments
     ctx.strokeStyle = 'rgba(0,0,0,0.3)';
@@ -1360,9 +1633,9 @@ function Game({ user }: { user: User }) {
     ctx.moveTo(x - 20, baseY + 32); ctx.lineTo(x + 20, baseY + 32);
     ctx.stroke();
 
-    // Chest Detail (Lion Emblem)
+    // Chest Detail (Lion Emblem / Rarity Crystal)
     if (!isEnemy) {
-      ctx.fillStyle = accentColor;
+      ctx.fillStyle = armorRarity === 'common' ? accentColor : RARITY_STYLES[armorRarity].color;
       ctx.shadowBlur = 4;
       ctx.shadowColor = 'rgba(0,0,0,0.5)';
       ctx.beginPath();
@@ -1382,23 +1655,37 @@ function Game({ user }: { user: User }) {
     ctx.arc(x + 20, baseY + 10, 12, 0, Math.PI * 2);
     ctx.fill();
     
-    ctx.strokeStyle = isEnemy ? 'rgba(0,0,0,0.2)' : accentColor;
+    ctx.strokeStyle = isEnemy ? 'rgba(0,0,0,0.2)' : armorRarity === 'common' ? accentColor : armorColor;
     ctx.lineWidth = 2;
     ctx.stroke();
 
     // 5. HEAD (Knight Helmet)
-    ctx.fillStyle = armorGrad;
+    const helmetItem = equippedItems?.helmet;
+    const helmetRarity = helmetItem?.rarity || 'common';
+    const helmetColor = helmetRarity === 'legendary' ? '#fbbf24' : 
+                       helmetRarity === 'epic' ? '#a855f7' : 
+                       helmetRarity === 'rare' ? '#60a5fa' : armorGrad;
+
+    ctx.fillStyle = typeof helmetColor === 'string' ? helmetColor : armorGrad;
     ctx.beginPath();
     ctx.arc(x, baseY - 18, 18, 0, Math.PI * 2);
     ctx.fill();
     
     // Helmet Plume
     if (!isEnemy) {
-      ctx.fillStyle = '#ef4444';
+      ctx.fillStyle = helmetRarity === 'legendary' ? '#ffffff' : 
+                      helmetRarity === 'epic' ? '#d8b4fe' : '#ef4444';
       ctx.beginPath();
       ctx.moveTo(x, baseY - 35);
       ctx.quadraticCurveTo(x - 20, baseY - 50, x - 30, baseY - 30);
       ctx.fill();
+      
+      if (helmetRarity === 'legendary') {
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = '#fbbf24';
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+      }
     }
 
     // Visor
@@ -1449,6 +1736,10 @@ function Game({ user }: { user: User }) {
 
     // 8. SWORD
     if (!isEnemy || color === '#ffffff') {
+      const swordItem = equippedItems?.weapon;
+      const swordRarity = swordItem?.rarity || 'common';
+      const rStyle = RARITY_STYLES[swordRarity];
+
       const swordAngle = state === 'attacking' ? Math.sin(time * 0.04) * 1.5 : -0.5;
       ctx.save();
       ctx.translate(x + 25 + armOffset, baseY + 35);
@@ -1458,22 +1749,40 @@ function Game({ user }: { user: User }) {
       ctx.strokeStyle = '#4b5563';
       ctx.lineWidth = 14;
       ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(0, 12); ctx.stroke();
-      ctx.strokeStyle = '#fbbf24';
+      ctx.strokeStyle = swordRarity === 'legendary' ? '#fbbf24' : '#fbbf24';
       ctx.lineWidth = 4;
       ctx.beginPath(); ctx.moveTo(-5, 0); ctx.lineTo(5, 0); ctx.stroke();
 
       // Blade Glow
-      ctx.strokeStyle = 'rgba(147, 197, 253, 0.3)';
-      ctx.lineWidth = 14;
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(75, 0); ctx.stroke();
+      const glowOpacity = 0.2 + Math.sin(time * 0.01) * 0.1;
+      ctx.strokeStyle = swordRarity === 'legendary' ? `rgba(251, 191, 36, ${glowOpacity + 0.3})` : 
+                        swordRarity === 'epic' ? `rgba(168, 85, 247, ${glowOpacity + 0.2})` :
+                        swordRarity === 'rare' ? `rgba(96, 165, 251, ${glowOpacity + 0.1})` :
+                        'rgba(147, 197, 253, 0.2)';
+      
+      ctx.lineWidth = 18;
+      ctx.shadowBlur = swordRarity === 'legendary' ? 20 : swordRarity === 'epic' ? 10 : 0;
+      ctx.shadowColor = rStyle.color;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(80, 0); ctx.stroke();
 
       // Blade
-      ctx.strokeStyle = '#e5e7eb'; 
+      ctx.strokeStyle = swordRarity === 'legendary' ? '#fef3c7' : '#e5e7eb'; 
       ctx.lineWidth = 6;
       ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(70, 0); ctx.stroke();
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#ffffff';
       ctx.beginPath(); ctx.moveTo(0, -1); ctx.lineTo(70, -1); ctx.stroke();
+
+      // Special Particles for Legendary Sword
+      if (swordRarity === 'legendary' && Math.random() < 0.3) {
+        const px = Math.random() * 70;
+        const py = (Math.random() - 0.5) * 10;
+        ctx.fillStyle = '#fbbf24';
+        ctx.globalAlpha = 0.8;
+        ctx.beginPath();
+        ctx.arc(px, py, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       ctx.restore();
     } else if (isEnemy) {
@@ -1520,30 +1829,43 @@ function Game({ user }: { user: User }) {
       canvas.height = canvas.offsetHeight;
 
       const currentGroundY = canvas.height * 0.65;
+      const worldId = currentWorld.id;
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      // --- Background Layers (Parallax) ---
+      // --- Background Layers (Parallax & World Themed) ---
       
       // 1. Sky
       const skyGrad = ctx.createLinearGradient(0, 0, 0, currentGroundY);
-      skyGrad.addColorStop(0, '#020617');
-      skyGrad.addColorStop(1, '#1e1b4b');
+      if (worldId === 'forest') {
+        skyGrad.addColorStop(0, '#064e3b');
+        skyGrad.addColorStop(1, '#065f46');
+      } else if (worldId === 'volcano') {
+        skyGrad.addColorStop(0, '#450a0a');
+        skyGrad.addColorStop(1, '#7f1d1d');
+      } else if (worldId === 'frozen') {
+        skyGrad.addColorStop(0, '#0c4a6e');
+        skyGrad.addColorStop(1, '#075985');
+      } else {
+        skyGrad.addColorStop(0, '#020617');
+        skyGrad.addColorStop(1, '#1e1b4b');
+      }
       ctx.fillStyle = skyGrad;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      // Stars
+      // Stars / Particles
       ctx.fillStyle = 'white';
       for(let i = 0; i < 40; i++) {
         const x = (Math.sin(i * 123) * 0.5 + 0.5) * canvas.width;
         const y = (Math.cos(i * 456) * 0.5 + 0.5) * currentGroundY;
-        ctx.globalAlpha = 0.3;
+        ctx.globalAlpha = worldId === 'volcano' ? 0.6 : 0.3;
+        if (worldId === 'volcano') ctx.fillStyle = '#f59e0b';
         ctx.fillRect(x, y, 1.5, 1.5);
       }
       ctx.globalAlpha = 1;
 
       // 2. Far Peaks
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = worldId === 'forest' ? '#064e3b' : worldId === 'volcano' ? '#1c1917' : worldId === 'frozen' ? '#38bdf8' : '#0f172a';
       ctx.beginPath();
       const peaksOffset = (time * 0.012) % 800;
       for(let x = -peaksOffset; x < canvas.width + 800; x += 400) {
@@ -1553,8 +1875,8 @@ function Game({ user }: { user: User }) {
       }
       ctx.fill();
 
-      // 3. Middle Hills
-      ctx.fillStyle = '#1e293b';
+      // 3. Middle Hills / Snow / Lava
+      ctx.fillStyle = worldId === 'forest' ? '#059669' : worldId === 'volcano' ? '#7f1d1d' : worldId === 'frozen' ? '#bae6fd' : '#1e293b';
       ctx.beginPath();
       const hillOffset = (time * 0.035) % 400;
       for(let x = -hillOffset; x < canvas.width + 400; x += 200) {
@@ -1564,10 +1886,42 @@ function Game({ user }: { user: User }) {
       ctx.fill();
 
       // Ground
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(0, currentGroundY, canvas.width, canvas.height - currentGroundY);
+      if (worldId === 'frozen') {
+        ctx.fillStyle = '#f1f5f9';
+        ctx.fillRect(0, currentGroundY, canvas.width, canvas.height - currentGroundY);
+        // Snow texture
+        ctx.fillStyle = '#e2e8f0';
+        for(let i = 0; i < 20; i++) {
+           ctx.beginPath();
+           ctx.ellipse(i * 100 + (time * 0.05) % 100, currentGroundY + 20 + (i % 5) * 10, 20, 5, 0, 0, Math.PI * 2);
+           ctx.fill();
+        }
+      } else if (worldId === 'volcano') {
+        ctx.fillStyle = '#450a0a';
+        ctx.fillRect(0, currentGroundY, canvas.width, canvas.height - currentGroundY);
+        // Lava cracks
+        ctx.strokeStyle = '#ea580c';
+        ctx.lineWidth = 2;
+        for(let i = 0; i < 5; i++) {
+           ctx.beginPath();
+           ctx.moveTo(0, currentGroundY + 10 + i * 15);
+           ctx.lineTo(canvas.width, currentGroundY + 5 + i * 20);
+           ctx.stroke();
+        }
+      } else if (worldId === 'forest') {
+        ctx.fillStyle = '#064e3b';
+        ctx.fillRect(0, currentGroundY, canvas.width, canvas.height - currentGroundY);
+        // Grass bits
+        ctx.fillStyle = '#065f46';
+        for(let i = 0; i < 30; i++) {
+           ctx.fillRect(i * 60 + (time * 0.04) % 60, currentGroundY + 5 + (i % 10) * 8, 3, 6);
+        }
+      } else {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, currentGroundY, canvas.width, canvas.height - currentGroundY);
+      }
       
-      ctx.strokeStyle = '#334155';
+      ctx.strokeStyle = worldId === 'volcano' ? '#f97316' : worldId === 'frozen' ? '#7dd3fc' : '#334155';
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.moveTo(0, currentGroundY);
@@ -1678,7 +2032,15 @@ function Game({ user }: { user: User }) {
       }
       const playerX = 120;
       const playerY = currentGroundY - 70;
-      drawKnight(ctx, playerX, 0, '#ffffff', playerRef.current.state, time);
+
+      const playerEquippedItems = {
+        weapon: equipment.find(e => e.instanceId === equipped.weapon) || null,
+        armor: equipment.find(e => e.instanceId === equipped.armor) || null,
+        helmet: equipment.find(e => e.instanceId === equipped.helmet) || null,
+        accessory: equipment.find(e => e.instanceId === equipped.accessory) || null,
+      };
+
+      drawKnight(ctx, playerX, 0, '#ffffff', playerRef.current.state, time, false, playerEquippedItems);
       
       // Draw Pet
       if (activePet && activePet.owned) {
@@ -1769,7 +2131,7 @@ function Game({ user }: { user: User }) {
 
     requestRef.current = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(requestRef.current);
-  }, [stage, playerStats]);
+  }, [stage, playerStats, equipment, equipped]);
 
   // --- UI Handlers ---
   const buyUpgrade = (type: 'attack' | 'health' | 'regen' | 'crit') => {
@@ -1780,6 +2142,39 @@ function Game({ user }: { user: User }) {
       if (type === 'health') setHealthLv(l => l + 1);
       if (type === 'regen') setRegenLv(l => l + 1);
       if (type === 'crit') setCritLv(l => l + 1);
+    }
+  };
+
+  const questProgress = useMemo(() => {
+    return quests.map(q => {
+      let current = 0;
+      if (q.id === 'kill_50') current = sessionEnemiesKilled;
+      if (q.id === 'earn_5k') current = Math.max(0, gold - startingGold);
+      if (q.id === 'climb_3') current = Math.max(0, stage - startingStage);
+      if (q.id === 'summon_1') current = Math.max(0, totalSummons - startingSummons);
+      
+      return {
+        ...q,
+        current: Math.min(q.goal, current)
+      };
+    });
+  }, [quests, sessionEnemiesKilled, gold, startingGold, stage, startingStage, totalSummons, startingSummons]);
+
+  const claimQuest = (questId: string) => {
+    const qIndex = quests.findIndex(q => q.id === questId);
+    if (qIndex === -1) return;
+    
+    const q = questProgress[qIndex];
+    if (q.current >= q.goal && !q.claimed) {
+      if (q.rewardType === 'gold') setGold(g => g + q.rewardAmount);
+      if (q.rewardType === 'gems') setGems(g => g + q.rewardAmount);
+      if (q.rewardType === 'materials') setMaterials(m => m + q.rewardAmount);
+      
+      setQuests(prev => {
+        const newQuests = [...prev];
+        newQuests[qIndex] = { ...prev[qIndex], claimed: true };
+        return newQuests;
+      });
     }
   };
 
@@ -1872,7 +2267,109 @@ function Game({ user }: { user: User }) {
         setIsSummoning(false);
         setPets(prev => [...prev, newPet]);
         setActivePetId(newPet.instanceId);
+        setTotalSummons(prev => prev + 1);
       }, 1500);
+    }
+  };
+
+  const summonEquipment = () => {
+    const cost = 5000;
+    if (gold >= cost) {
+      setGold(g => g - cost);
+      setIsSummoning(true);
+      
+      const rand = Math.random();
+      let rarity: Rarity = 'common';
+      if (rand < 0.03) rarity = 'legendary';
+      else if (rand < 0.10) rarity = 'epic';
+      else if (rand < 0.25) rarity = 'rare';
+
+      const slots: EquipmentSlot[] = ['weapon', 'armor', 'helmet', 'accessory'];
+      const slot = slots[Math.floor(Math.random() * slots.length)];
+      const templates = EQUIPMENT_CATALOG[slot];
+      const template = templates[Math.floor(Math.random() * templates.length)];
+      
+      const newItem: Equipment = {
+        id: template.name.toLowerCase().replace(/\s+/g, '-'),
+        instanceId: `eq-${Date.now()}`,
+        name: template.name,
+        emoji: template.emoji,
+        slot: template.slot,
+        rarity,
+        level: 1,
+        stats: { ...template.stats },
+        owned: true
+      };
+
+      setTimeout(() => {
+        setSummonResult({ ...newItem as any, isNew: true });
+        setEquipment(prev => [...prev, newItem]);
+        setIsSummoning(false);
+        setTotalSummons(prev => prev + 1);
+      }, 1500);
+    }
+  };
+
+  const equipItem = (instanceId: string) => {
+    const item = equipment.find(e => e.instanceId === instanceId);
+    if (!item) return;
+    setEquipped(prev => ({ ...prev, [item.slot]: instanceId }));
+  };
+
+  const unequipItem = (slot: EquipmentSlot) => {
+    if (!slot) return;
+    setEquipped(prev => ({ ...prev, [slot]: null }));
+  };
+
+  const upgradeEquipment = (instanceId: string) => {
+    const item = equipment.find(e => e.instanceId === instanceId);
+    if (!item) return;
+
+    const cost = Math.floor(1000 * Math.pow(1.5, item.level - 1) * rarityMult(item.rarity));
+    if (gold >= cost) {
+      setGold(g => g - cost);
+      setEquipment(prev => prev.map(e => {
+        if (e.instanceId === instanceId) {
+          return { ...e, level: e.level + 1 };
+        }
+        return e;
+      }));
+    }
+  };
+
+  const evolvePet = (instanceId: string) => {
+    const pet = pets.find(p => p.instanceId === instanceId);
+    if (!pet || !pet.owned) return;
+
+    const nextStage = pet.evolutionStage + 1;
+    let cost = 0;
+    let levelReq = 0;
+
+    if (nextStage === 1) {
+      cost = 50000;
+      levelReq = 10;
+    } else if (nextStage === 2) {
+      cost = 200000;
+      levelReq = 25;
+    } else {
+      return; // No more stages planned
+    }
+
+    if (gold >= cost && pet.level >= levelReq) {
+      setGold(g => g - cost);
+      setPets(prev => prev.map(p => {
+        if (p.instanceId === instanceId) {
+          const baseName = p.name.replace(/Super |Omega |Omega- /g, '');
+          const newName = nextStage === 1 ? `Super ${baseName}` : `Omega ${baseName}`;
+          return {
+            ...p,
+            evolutionStage: nextStage,
+            baseValue: p.baseValue * 1.5, // Significant boost
+            name: newName
+          };
+        }
+        return p;
+      }));
     }
   };
 
@@ -1889,6 +2386,50 @@ function Game({ user }: { user: User }) {
       </div>
     );
   }
+
+  const CloudSyncStatus = () => {
+    return (
+      <div className="relative group">
+        <div className="flex items-center gap-1 cursor-help">
+          <AnimatePresence mode="wait">
+            {cloudError ? (
+              <motion.div 
+                key="error"
+                initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }}
+                className="text-red-500"
+                title={cloudError}
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+              </motion.div>
+            ) : isSaving ? (
+              <motion.div 
+                key="syncing"
+                initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                className="text-blue-400"
+              >
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              </motion.div>
+            ) : (
+              <motion.div 
+                key="synced"
+                initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                className="text-emerald-500"
+              >
+                <Cloud className="w-3.5 h-3.5" />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+        
+        {cloudError && (
+          <div className="absolute top-full right-0 mt-2 w-48 bg-zinc-900 border border-red-500/30 p-2 rounded-xl text-[8px] font-bold text-red-400 z-[100] shadow-2xl opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
+            <span className="uppercase block mb-1">Sync Error</span>
+            {cloudError}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="flex flex-col h-screen bg-black overflow-hidden font-sans select-none">
@@ -1913,9 +2454,22 @@ function Game({ user }: { user: User }) {
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 bg-zinc-800/50 px-2.5 py-1 rounded-full border border-zinc-700">
-          <Coins className="text-yellow-500 w-3.5 h-3.5" />
-          <span className="font-display font-black text-yellow-500 text-sm tabular-nums">{formatNumber(gold)}</span>
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-[200px] md:max-w-none">
+          <CloudSyncStatus />
+          <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 bg-zinc-800/80 px-2 py-0.5 rounded-lg border border-zinc-700/50">
+              <Coins className="text-yellow-500 w-3 h-3" />
+              <span className="font-display font-black text-yellow-500 text-[10px] tabular-nums">{formatNumber(gold)}</span>
+            </div>
+            <div className="flex items-center gap-1 bg-zinc-800/80 px-2 py-0.5 rounded-lg border border-zinc-700/50">
+              <Zap className="text-blue-400 w-3 h-3" />
+              <span className="font-display font-black text-blue-400 text-[10px] tabular-nums">{gems}</span>
+            </div>
+            <div className="flex items-center gap-1 bg-zinc-800/80 px-2 py-0.5 rounded-lg border border-zinc-700/50">
+              <Shield className="text-amber-500 w-3 h-3" />
+              <span className="font-display font-black text-amber-500 text-[10px] tabular-nums">{materials}</span>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -2060,7 +2614,7 @@ function Game({ user }: { user: User }) {
         </div>
       </div>
 
-      {/* Upgrade/Pet Dashboard */}
+      {/* DASHBOARD_START */}
       <div className="bg-zinc-900 px-3 py-2 border-t border-zinc-800">
         <div className="max-w-lg mx-auto h-[170px] overflow-y-auto hide-scrollbar">
           {activeTab === 'hero' && (
@@ -2114,52 +2668,191 @@ function Game({ user }: { user: User }) {
               />
             </div>
           )}
-
-          {activeTab === 'pet' && (
-            <PetTab 
-              pets={pets} 
-              gold={gold} 
-              activePetId={activePetId} 
-              summonPet={summonPet} 
-              isSummoning={isSummoning} 
-              summonResult={summonResult} 
-              setSummonResult={setSummonResult} 
-              selectPet={selectPet} 
-              buyUpgradePet={buyUpgradePet} 
-              setEvolvingPetId={setEvolvingPetId} 
-              rarityColor={rarityColor} 
-              rarityMult={rarityMult} 
-              getPetUpgradeCost={getPetUpgradeCost} 
-              activeAbility={activeAbility}
-              abilityCooldowns={abilityCooldowns}
-              upgradePetAbility={upgradePetAbility}
-              getPetAbilityUpgradeCost={getPetAbilityUpgradeCost}
-            />
-          )}
-
-          {activeTab === 'map' && (
-            <WorldMapTab stage={stage} />
-          )}
-
-          {activeTab === 'gallery' && (
-            <GalleryTab 
-              galleryPets={galleryPets} 
-              selectedGalleryPetId={selectedGalleryPetId} 
-              setSelectedGalleryPetId={setSelectedGalleryPetId} 
-              rarityColor={rarityColor} 
-            />
-          )}
         </div>
       </div>
 
-      {/* Mobile Navigation Footer */}
+      {/* FOOTER_START */}
       <div className="bg-zinc-950 px-1 py-1.5 border-t border-zinc-900 flex justify-around items-center">
         <NavIcon icon={<UserIcon />} label="Hero" active={activeTab === 'hero'} onClick={() => setActiveTab('hero')} />
         <NavIcon icon={<PawPrint />} label="Pet" active={activeTab === 'pet'} onClick={() => setActiveTab('pet')} />
+        <NavIcon icon={<CheckCircle2 />} label="Quests" active={activeTab === 'quest'} onClick={() => setActiveTab('quest')} />
         <NavIcon icon={<BookOpen />} label="Gallery" active={activeTab === 'gallery'} onClick={() => setActiveTab('gallery')} />
         <NavIcon icon={<MapIcon />} label="Map" active={activeTab === 'map'} onClick={() => setActiveTab('map')} />
         <NavIcon icon={<LogOut />} label="Logout" onClick={logout} />
       </div>
+
+      {/* Overlays & Modals */}
+      <AnimatePresence>
+        {activeTab === 'pet' && (
+          <motion.div 
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            className="fixed inset-0 z-50 bg-black/98 backdrop-blur-3xl flex flex-col items-center justify-center p-4 md:p-8"
+          >
+             <div className="w-full max-w-4xl h-full flex flex-col relative pt-12 md:pt-0">
+               <button 
+                 onClick={() => setActiveTab('idle')}
+                 className="absolute top-0 right-0 bg-red-600 text-white p-3 rounded-2xl hover:bg-red-500 z-[70] shadow-2xl active:scale-95 transition-all border-4 border-black flex items-center gap-2"
+               >
+                 <span className="text-[10px] font-black uppercase md:block hidden">Close Inventory</span>
+                 <X className="w-5 h-5" />
+               </button>
+               <div className="flex-1 min-h-0 bg-zinc-950/50 rounded-[2.5rem] border border-white/5 p-4 md:p-8 mt-12 md:mt-0 flex flex-col shadow-2xl">
+                 <PetTab 
+                   pets={pets} 
+                   gold={gold} 
+                   activePetId={activePetId} 
+                   summonPet={summonPet} 
+                   isSummoning={isSummoning} 
+                   summonResult={summonResult} 
+                   setSummonResult={setSummonResult} 
+                   selectPet={selectPet} 
+                   buyUpgradePet={buyUpgradePet} 
+                   setEvolvingPetId={setEvolvingPetId} 
+                   rarityColor={rarityColor} 
+                   rarityMult={rarityMult} 
+                   getPetUpgradeCost={getPetUpgradeCost} 
+                   activeAbility={activeAbility}
+                   abilityCooldowns={abilityCooldowns}
+                   upgradePetAbility={upgradePetAbility}
+                   getPetAbilityUpgradeCost={getPetAbilityUpgradeCost}
+                   equipment={equipment}
+                   equipped={equipped}
+                   summonEquipment={summonEquipment}
+                   equipItem={equipItem}
+                   unequipItem={unequipItem}
+                   evolvePet={evolvePet}
+                   upgradeEquipment={upgradeEquipment}
+                 />
+               </div>
+             </div>
+          </motion.div>
+        )}
+
+        {activeTab === 'quest' && (
+          <motion.div 
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            className="fixed inset-0 z-50 bg-black/98 backdrop-blur-3xl flex flex-col items-center justify-center p-4 md:p-8"
+          >
+             <div className="w-full max-w-2xl h-full flex flex-col relative pt-12 md:pt-0">
+               <button 
+                 onClick={() => setActiveTab('hero')}
+                 className="absolute top-0 right-0 bg-red-600 text-white p-3 rounded-2xl hover:bg-red-500 z-[70] shadow-2xl active:scale-95 transition-all border-4 border-black"
+               >
+                 <X className="w-6 h-6" />
+               </button>
+
+               <div className="flex-1 min-h-0 bg-zinc-950/50 rounded-[2.5rem] border border-white/5 p-6 flex flex-col shadow-2xl mt-12 md:mt-0">
+                  <div className="mb-8">
+                    <h2 className="text-3xl font-black text-white italic uppercase tracking-tighter flex items-center gap-3">
+                      <CheckCircle2 className="w-8 h-8 text-emerald-500" />
+                      Daily Quests
+                    </h2>
+                    <p className="text-zinc-500 text-xs font-bold uppercase tracking-widest mt-1 opacity-60">Resets every 24 hours</p>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto space-y-3 pr-1 custom-scrollbar">
+                    {questProgress.map(q => (
+                      <div key={q.id} className={`p-4 rounded-3xl border-2 transition-all ${q.claimed ? 'bg-zinc-900/20 border-zinc-900 opacity-50' : 'bg-zinc-900/50 border-zinc-800'}`}>
+                        <div className="flex justify-between items-start mb-3">
+                          <div>
+                            <h4 className="text-white font-black text-sm uppercase italic">{q.title}</h4>
+                            <p className="text-zinc-500 text-[10px] font-medium leading-none mt-1">{q.description}</p>
+                          </div>
+                          <div className="text-right">
+                            <span className="text-zinc-600 text-[8px] font-black uppercase block mb-0.5">Reward</span>
+                            <div className="flex items-center gap-1.5 justify-end">
+                              {q.rewardType === 'gold' && <Coins className="w-3 h-3 text-yellow-500" />}
+                              {q.rewardType === 'gems' && <Zap className="w-3 h-3 text-blue-400" />}
+                              {q.rewardType === 'materials' && <Shield className="w-3 h-3 text-amber-500" />}
+                              <span className="text-white font-black text-xs">{q.rewardAmount}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-2">
+                           <div className="flex justify-between text-[9px] font-black uppercase">
+                              <span className="text-zinc-500">Progress</span>
+                              <span className={q.current >= q.goal ? "text-emerald-500" : "text-zinc-400"}>
+                                {q.current} / {q.goal}
+                              </span>
+                           </div>
+                           <div className="h-2 bg-black/40 rounded-full overflow-hidden border border-white/5">
+                              <motion.div 
+                                initial={{ width: 0 }}
+                                animate={{ width: `${(q.current / q.goal) * 100}%` }}
+                                className={`h-full ${q.current >= q.goal ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]' : 'bg-indigo-600'}`}
+                              />
+                           </div>
+                        </div>
+
+                        <button 
+                          onClick={() => claimQuest(q.id)}
+                          disabled={q.current < q.goal || q.claimed}
+                          className={`w-full mt-4 py-2.5 rounded-xl font-black uppercase text-[10px] transition-all border-b-4 ${
+                            q.claimed 
+                              ? 'bg-zinc-800 border-zinc-900 text-zinc-600' 
+                              : q.current >= q.goal 
+                                ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-800 text-white shadow-lg active:border-b-0 active:translate-y-1'
+                                : 'bg-zinc-800 border-zinc-900 text-zinc-500 opacity-50'
+                          }`}
+                        >
+                          {q.claimed ? 'Claimed' : q.current >= q.goal ? 'Claim Reward' : 'In Progress'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+               </div>
+             </div>
+          </motion.div>
+        )}
+
+        {activeTab === 'map' && (
+          <motion.div 
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 20 }}
+            className="fixed inset-0 z-50 bg-black/95 backdrop-blur-xl flex flex-col p-4 md:p-8"
+          >
+             <div className="max-w-4xl mx-auto w-full h-full flex flex-col pt-16 md:pt-4">
+               <button 
+                 onClick={() => setActiveTab('idle')}
+                 className="absolute top-6 right-6 bg-zinc-800 text-white p-3 rounded-full hover:bg-zinc-700 z-[70] shadow-2xl"
+               >
+                 <X className="w-6 h-6" />
+               </button>
+               <WorldMapTab stage={stage} />
+             </div>
+          </motion.div>
+        )}
+
+        {activeTab === 'gallery' && (
+          <motion.div 
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 20 }}
+            className="fixed inset-0 z-50 bg-black/95 backdrop-blur-xl flex flex-col p-4 md:p-8"
+          >
+             <div className="max-w-4xl mx-auto w-full h-full flex flex-col pt-16 md:pt-4">
+               <button 
+                 onClick={() => setActiveTab('idle')}
+                 className="absolute top-6 right-6 bg-zinc-800 text-white p-3 rounded-full hover:bg-zinc-700 z-[70] shadow-2xl"
+               >
+                 <X className="w-6 h-6" />
+               </button>
+               <GalleryTab 
+                 galleryPets={galleryPets} 
+                 selectedGalleryPetId={selectedGalleryPetId} 
+                 setSelectedGalleryPetId={setSelectedGalleryPetId} 
+                 rarityColor={rarityColor} 
+               />
+             </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Evolution Chamber Modal */}
       <AnimatePresence>
@@ -2286,12 +2979,15 @@ function Game({ user }: { user: User }) {
                 animate={{ scale: 1, opacity: 1, rotateY: 0 }}
                 className="flex flex-col items-center"
               >
-                <div className={`w-72 h-[420px] rounded-[3rem] p-8 border-4 shadow-[0_0_50px_-10px] flex flex-col items-center justify-between relative overflow-hidden bg-zinc-950 ${RARITY_STYLES[summonResult.rarity].shadow}`}
+                <div className={`w-72 h-[420px] rounded-[3rem] p-8 border-4 shadow-[0_0_50px_-10px] flex flex-col items-center justify-between relative overflow-hidden bg-zinc-950 ${RARITY_STYLES[summonResult.rarity].shadow} ${RARITY_STYLES[summonResult.rarity].border}`}
                      style={{ borderColor: RARITY_STYLES[summonResult.rarity].color }}>
                   
                   {/* Card Background Effects */}
-                  <div className={`absolute inset-0 ${RARITY_STYLES[summonResult.rarity].bg} opacity-20`} />
-                  
+                  <div className={`absolute inset-0 ${RARITY_STYLES[summonResult.rarity].bg} opacity-20 z-0`} />
+                  <div className={`absolute inset-0 ${RARITY_STYLES[summonResult.rarity].pattern} opacity-40 z-0 animate-pulse`} />
+                  {summonResult.rarity === 'legendary' && (
+                    <div className="absolute inset-0 bg-gradient-to-tr from-transparent via-white/5 to-transparent animate-[shimmer_2s_infinite] z-0" />
+                  )}                  
                   <div className="flex flex-col items-center gap-2 z-10 w-full">
                     <motion.div 
                       initial={{ y: -20, opacity: 0 }}
@@ -2331,12 +3027,12 @@ function Game({ user }: { user: User }) {
 
                   <div className="w-full space-y-3 z-10">
                     <div className="flex justify-between items-center text-[10px] font-black uppercase tracking-widest text-zinc-500 border-b border-white/5 pb-2">
-                       <span>Type</span>
-                       <span style={{ color: TYPE_COLORS[summonResult.type] }}>{summonResult.type}</span>
+                       <span>{ (summonResult as any).slot ? 'Slot' : 'Type' }</span>
+                       <span style={{ color: (summonResult as any).slot ? '#fff' : TYPE_COLORS[summonResult.type] }}>{ (summonResult as any).slot || summonResult.type }</span>
                     </div>
                     <div className="flex justify-between items-center text-[10px] font-black uppercase tracking-widest text-zinc-500 border-b border-white/5 pb-2">
-                       <span>Base Stat</span>
-                       <span className="text-white">{summonResult.baseValue}</span>
+                       <span>{ (summonResult as any).slot ? 'Level' : 'Base Stat' }</span>
+                       <span className="text-white">{ (summonResult as any).level || summonResult.baseValue }</span>
                     </div>
                     {summonResult.isNew && (
                       <div className="bg-indigo-500/20 border border-indigo-500/30 p-3 rounded-2xl flex items-center justify-center gap-2">
@@ -2403,9 +3099,17 @@ function PetTab({
   activeAbility, 
   abilityCooldowns,
   upgradePetAbility,
-  getPetAbilityUpgradeCost
+  getPetAbilityUpgradeCost,
+  equipment,
+  equipped,
+  summonEquipment,
+  equipItem,
+  unequipItem,
+  evolvePet,
+  upgradeEquipment
 }: any) {
-  const [subTab, setSubTab] = useState<'inventory' | 'summon' | 'skills'>('inventory');
+  const [subTab, setSubTab] = useState<'pets' | 'equipment' | 'evolution' | 'summon' | 'skills'>('pets');
+  const [selectedItem, setSelectedItem] = useState<any>(null);
   const [filterRarity, setFilterRarity] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'level' | 'rarity' | 'stage'>('level');
 
@@ -2427,31 +3131,115 @@ function PetTab({
   }, [pets, filterRarity, sortBy]);
 
   return (
-    <div className="flex flex-col gap-4 h-full relative">
-      <div className="flex gap-2 p-1 bg-zinc-900 rounded-2xl">
+    <div className="flex-1 min-h-0 flex flex-col gap-6 relative overflow-hidden pb-4">
+      <div className="flex gap-2 p-1.5 bg-zinc-900/50 rounded-3xl shrink-0 overflow-x-auto no-scrollbar border border-white/5">
         <button 
-          onClick={() => setSubTab('inventory')}
-          className={`flex-1 py-2 text-[10px] font-black uppercase rounded-xl transition-all ${subTab === 'inventory' ? 'bg-zinc-800 text-white shadow-lg' : 'text-zinc-500 hover:text-zinc-300'}`}
+          onClick={() => setSubTab('pets')}
+          className={`flex-1 min-w-[70px] py-3 text-[10px] font-black uppercase rounded-2xl transition-all ${subTab === 'pets' ? 'bg-indigo-600 text-white shadow-xl scale-105' : 'text-zinc-500 hover:text-zinc-300'}`}
         >
-          Inventory
+          Pets
+        </button>
+        <button 
+          onClick={() => setSubTab('equipment')}
+          className={`flex-1 min-w-[70px] py-3 text-[10px] font-black uppercase rounded-2xl transition-all ${subTab === 'equipment' ? 'bg-amber-600 text-white shadow-xl scale-105' : 'text-zinc-500 hover:text-zinc-300'}`}
+        >
+          Gear
+        </button>
+        <button 
+          onClick={() => setSubTab('evolution')}
+          className={`flex-1 min-w-[70px] py-3 text-[10px] font-black uppercase rounded-2xl transition-all ${subTab === 'evolution' ? 'bg-amber-500 text-white shadow-xl scale-105' : 'text-zinc-500 hover:text-zinc-300'}`}
+        >
+          Evolve
         </button>
         <button 
           onClick={() => setSubTab('skills')}
-          className={`flex-1 py-2 text-[10px] font-black uppercase rounded-xl transition-all ${subTab === 'skills' ? 'bg-zinc-800 text-white shadow-lg' : 'text-zinc-500 hover:text-zinc-300'}`}
+          className={`flex-1 min-w-[70px] py-3 text-[10px] font-black uppercase rounded-2xl transition-all ${subTab === 'skills' ? 'bg-purple-600 text-white shadow-xl scale-105' : 'text-zinc-500 hover:text-zinc-300'}`}
         >
           Skills
         </button>
         <button 
           onClick={() => setSubTab('summon')}
-          className={`flex-1 py-2 text-[10px] font-black uppercase rounded-xl transition-all ${subTab === 'summon' ? 'bg-zinc-800 text-white shadow-lg' : 'text-zinc-500 hover:text-zinc-300'}`}
+          className={`flex-1 min-w-[70px] py-3 text-[10px] font-black uppercase rounded-2xl transition-all ${subTab === 'summon' ? 'bg-indigo-600 text-white shadow-xl scale-105' : 'text-zinc-500 hover:text-zinc-300'}`}
         >
           Summon
         </button>
       </div>
 
-      {subTab === 'skills' && (
-        <div className="flex flex-col gap-4 h-full overflow-hidden">
-          {/* Active Pet Ability */}
+      <div className="flex-1 min-h-0 flex flex-col pt-2">
+        {subTab === 'evolution' && (
+          <div className="flex-1 overflow-y-auto pr-1 pb-12 custom-scrollbar">
+          <div className="bg-zinc-900 border border-zinc-800 p-6 rounded-3xl text-center relative overflow-hidden group">
+            <div className="absolute inset-0 bg-amber-500/5 opacity-40 animate-pulse" />
+            <motion.div 
+              animate={{ 
+                rotate: [0, 360],
+                scale: [1, 1.1, 1]
+              }}
+              transition={{ repeat: Infinity, duration: 10, ease: "linear" }}
+              className="w-24 h-24 border-4 border-dashed border-amber-600/30 rounded-full mx-auto mb-6 flex items-center justify-center"
+            >
+              <Zap className="w-12 h-12 text-amber-500" />
+            </motion.div>
+            <h3 className="text-white font-black uppercase text-2xl mb-1 italic tracking-tighter">Evolution Chamber</h3>
+            <p className="text-zinc-500 text-[10px] font-bold mb-6 uppercase tracking-widest italic opacity-60">Ascend your companions to godhood</p>
+
+            <div className="grid grid-cols-1 gap-3">
+              {pets.filter(p => p.owned && p.evolutionStage < 2).map(pet => {
+                const nextStage = pet.evolutionStage + 1;
+                const cost = nextStage === 1 ? 50000 : 200000;
+                const levelReq = nextStage === 1 ? 10 : 25;
+                const canEvolve = gold >= cost && pet.level >= levelReq;
+
+                return (
+                  <div key={pet.instanceId} className="bg-black/60 border border-zinc-800 p-4 rounded-2xl flex flex-col gap-3 relative group hover:border-amber-500/40 transition-all">
+                    <div className="flex items-center gap-4 relative z-10">
+                      <div className={`w-14 h-14 rounded-xl flex items-center justify-center text-3xl shadow-lg border-2 ${RARITY_STYLES[pet.rarity].border} ${RARITY_STYLES[pet.rarity].bg} relative overflow-hidden shrink-0`}>
+                        <div className={`absolute inset-0 opacity-20 ${RARITY_STYLES[pet.rarity].pattern} animate-pulse`} />
+                        <span className="z-10">{pet.emoji}</span>
+                      </div>
+                      <div className="text-left flex-1">
+                        <h4 className="text-white font-black text-sm uppercase italic">{pet.name}</h4>
+                        <div className="flex gap-4">
+                          <span className={`text-[10px] font-bold uppercase ${pet.level >= levelReq ? 'text-green-500' : 'text-zinc-500'}`}>
+                            Lv {pet.level}/{levelReq}
+                          </span>
+                          <span className={`text-[10px] font-bold uppercase ${gold >= cost ? 'text-amber-400' : 'text-zinc-500'}`}>
+                             {cost.toLocaleString()} G
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-center">
+                         <span className="text-[10px] text-zinc-500 font-black uppercase">Stage</span>
+                         <div className="flex gap-1">
+                           <div className={`w-2 h-2 rounded-full ${pet.evolutionStage >= 0 ? 'bg-amber-500' : 'bg-zinc-800'}`} />
+                           <div className={`w-2 h-2 rounded-full ${pet.evolutionStage >= 1 ? 'bg-amber-500' : 'bg-zinc-800'}`} />
+                           <div className={`w-2 h-2 rounded-full ${pet.evolutionStage >= 2 ? 'bg-amber-500' : 'bg-zinc-800'}`} />
+                         </div>
+                      </div>
+                    </div>
+
+                    <button 
+                      onClick={() => evolvePet(pet.instanceId)}
+                      disabled={!canEvolve}
+                      className={`w-full py-3 rounded-xl font-black uppercase text-xs transition-all border-b-4 ${canEvolve ? 'bg-amber-600 hover:bg-amber-500 border-amber-800 text-white shadow-lg active:border-b-0 active:translate-y-1' : 'bg-zinc-800 text-zinc-500 border-zinc-900 opacity-50'}`}
+                    >
+                      {canEvolve ? 'Begin Evolution' : 'Requirements Not Met'}
+                    </button>
+                  </div>
+                );
+              })}
+              {pets.filter(p => p.owned && p.evolutionStage < 2).length === 0 && (
+                <div className="py-12 opacity-20 italic text-[10px] font-black uppercase">No pets ready for evolution</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+        {subTab === 'skills' && (
+          <div className="flex-1 overflow-y-auto pr-1 pb-16 custom-scrollbar">
+            <div className="flex flex-col gap-6">
+              {/* Active Pet Ability */}
           <div className="bg-zinc-900/50 p-4 rounded-3xl border border-zinc-800">
             <h3 className="text-zinc-500 text-[10px] font-black uppercase tracking-[0.2em] mb-4 flex items-center gap-2">
               <Zap className="w-3 h-3 text-yellow-500" />
@@ -2571,59 +3359,101 @@ function PetTab({
             </div>
           </div>
         </div>
-      )}
+      </div>
+    )}
 
-      {subTab === 'summon' && (
-        <div className="flex flex-col gap-4">
-          <div className="bg-zinc-900/50 p-6 rounded-3xl border border-zinc-800 text-center">
-            <motion.div 
-              animate={{ 
-                y: [0, -10, 0],
-                rotate: [0, 5, -5, 0]
-              }}
-              transition={{ repeat: Infinity, duration: 4 }}
-              className="w-20 h-20 bg-indigo-500/20 rounded-full flex items-center justify-center mx-auto mb-4 border border-indigo-500/30 relative"
-            >
-              <div className="absolute inset-0 bg-indigo-500/10 blur-xl animate-pulse rounded-full" />
-              <Zap className="w-10 h-10 text-indigo-400 z-10" />
-            </motion.div>
-            <h3 className="text-white font-black uppercase text-xl mb-1 italic">Summoning Portal</h3>
-            <p className="text-zinc-500 text-xs font-bold mb-6 italic">2,000 Gold to summon a companion...</p>
-            
-            <button 
-              onClick={summonPet}
-              disabled={gold < 2000 || isSummoning}
-              className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:bg-zinc-800 text-white font-black py-4 rounded-2xl flex items-center justify-center gap-3 transition-all border-b-4 border-indigo-800 active:border-b-0 active:translate-y-1 shadow-lg shadow-indigo-500/30"
-            >
-              <Coins className="w-5 h-5 text-yellow-400" />
-              SUMMON (2,000)
-            </button>
-
-            <div className="mt-8 grid grid-cols-2 gap-2">
-              <div className="bg-black/40 p-3 rounded-2xl border border-zinc-800 flex flex-col items-center">
-                <span className="text-zinc-500 text-[8px] font-black uppercase">Common</span>
-                <span className="text-white font-mono text-xs">60.0%</span>
+        {subTab === 'summon' && (
+          <div className="flex-1 overflow-y-auto pr-1 pb-16 custom-scrollbar relative z-20">
+            <div className="flex flex-col gap-6 relative z-30 pointer-events-auto">
+              {/* Pet Summon */}
+              <div className="bg-zinc-900/50 p-6 rounded-3xl border border-zinc-800 text-center relative overflow-hidden group">
+                <div className="absolute inset-0 bg-indigo-500/5 opacity-0 group-hover:opacity-100 transition-opacity" />
+                <motion.div 
+                  animate={{ 
+                    y: [0, -10, 0],
+                    rotate: [0, 5, -5, 0]
+                  }}
+                  transition={{ repeat: Infinity, duration: 4 }}
+                  className="w-16 h-16 bg-indigo-500/20 rounded-full flex items-center justify-center mx-auto mb-4 border border-indigo-500/30 relative"
+                >
+                  <Zap className="w-8 h-8 text-indigo-400 z-10" />
+                </motion.div>
+                <h3 className="text-white font-black uppercase text-lg mb-1 italic">Pet Hatchery</h3>
+                <p className="text-zinc-500 text-[10px] font-bold mb-4 uppercase italic">Summon a mystical companion</p>
+                
+                <button 
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    console.log('Summoning pet...');
+                    summonPet();
+                  }}
+                  disabled={gold < 2000 || isSummoning}
+                  className={`w-full text-white font-black py-4 rounded-2xl flex items-center justify-center gap-3 transition-all border-b-4 shadow-lg active:scale-95 relative z-50 pointer-events-auto ${gold < 2000 || isSummoning ? 'bg-zinc-800 border-zinc-900 text-zinc-600 opacity-50 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-500 border-indigo-800 hover:border-indigo-700 active:border-b-0 active:translate-y-1'}`}
+                >
+                  {isSummoning ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Coins className="w-4 h-4 text-yellow-400" />
+                  )}
+                  {isSummoning ? 'SUMMONING...' : 'PET (2,000)'}
+                </button>
               </div>
-              <div className="bg-black/40 p-3 rounded-2xl border border-zinc-800 flex flex-col items-center">
-                <span className="text-blue-400 text-[8px] font-black uppercase">Rare</span>
+
+              {/* Equipment Summon */}
+              <div className="bg-zinc-900/50 p-6 rounded-3xl border border-zinc-800 text-center relative overflow-hidden group">
+                <div className="absolute inset-0 bg-yellow-500/5 opacity-0 group-hover:opacity-100 transition-opacity" />
+                <motion.div 
+                  animate={{ 
+                    scale: [1, 1.1, 1],
+                    rotate: [0, -5, 5, 0]
+                  }}
+                  transition={{ repeat: Infinity, duration: 5 }}
+                  className="w-16 h-16 bg-yellow-500/20 rounded-full flex items-center justify-center mx-auto mb-4 border border-yellow-500/30 relative"
+                >
+                  <Shield className="w-8 h-8 text-yellow-400 z-10" />
+                </motion.div>
+                <h3 className="text-white font-black uppercase text-lg mb-1 italic">Blacksmith</h3>
+                <p className="text-zinc-500 text-[10px] font-bold mb-4 uppercase italic">Forge epic battle gear</p>
+                
+                <button 
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    console.log('Forging equipment...');
+                    summonEquipment();
+                  }}
+                  disabled={gold < 5000 || isSummoning}
+                  className={`w-full text-white font-black py-4 rounded-2xl flex items-center justify-center gap-3 transition-all border-b-4 shadow-lg active:scale-95 relative z-50 pointer-events-auto ${gold < 5000 || isSummoning ? 'bg-zinc-800 border-zinc-900 text-zinc-600 opacity-50 cursor-not-allowed' : 'bg-amber-600 hover:bg-amber-500 border-amber-800 hover:border-amber-700 active:border-b-0 active:translate-y-1'}`}
+                >
+                  {isSummoning ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Coins className="w-4 h-4 text-yellow-400" />
+                  )}
+                  {isSummoning ? 'FORGING...' : 'FORGE (5,000)'}
+                </button>
+              </div>
+
+          <div className="grid grid-cols-2 gap-2 mt-4">
+             <div className="bg-zinc-900 border border-zinc-800 p-3 rounded-2xl text-center">
+                <span className="text-blue-400 text-[8px] font-black uppercase block">Rare</span>
                 <span className="text-white font-mono text-xs">25.0%</span>
-              </div>
-              <div className="bg-black/40 p-3 rounded-2xl border border-zinc-800 flex flex-col items-center">
-                <span className="text-purple-400 text-[8px] font-black uppercase">Epic</span>
+             </div>
+             <div className="bg-zinc-900 border border-zinc-800 p-3 rounded-2xl text-center">
+                <span className="text-purple-400 text-[8px] font-black uppercase block">Epic</span>
                 <span className="text-white font-mono text-xs">10.0%</span>
-              </div>
-              <div className="bg-black/40 p-3 rounded-2xl border border-zinc-800 flex flex-col items-center">
-                <span className="text-amber-400 text-[8px] font-black uppercase">Legendary</span>
-                <span className="text-white font-mono text-xs">5.0%</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+             </div>
+             <div className="bg-zinc-900 border border-zinc-800 p-3 rounded-2xl text-center col-span-2">
+                <span className="text-amber-400 text-[8px] font-black uppercase block leading-none mb-1">Legendary Drop Rate</span>
+                <span className="text-white font-mono text-xs">3.0%</span>
+             </div>
+           </div>
+         </div>
+      </div>
+    )}
 
-      {subTab === 'inventory' && (
-        <div className="flex flex-col gap-3 h-full overflow-hidden">
-          <div className="flex flex-wrap gap-2 items-center">
+        {subTab === 'pets' && (
+          <div className="flex-1 min-h-0 flex flex-col gap-4">
+            <div className="flex flex-wrap gap-2 items-center">
              <div className="flex flex-col gap-1">
                <span className="text-[7px] font-black uppercase text-zinc-600 ml-1">Filter</span>
                <select 
@@ -2657,10 +3487,16 @@ function PetTab({
              </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-2 overflow-y-auto pr-1 pb-4 custom-scrollbar">
-            {filteredInventory.map((pet: any) => (
-              <div key={pet.instanceId} className={`flex items-center gap-4 p-3 rounded-2xl border-2 transition-all ${pet.instanceId === activePetId ? 'border-indigo-500 bg-indigo-500/5' : 'border-zinc-900 bg-zinc-900/40'}`}>
-                <div className={`w-14 h-14 rounded-xl flex items-center justify-center relative shadow-lg shrink-0 ${
+            <div className="flex-1 overflow-y-auto pr-1 pb-12 custom-scrollbar">
+              <div className="grid grid-cols-1 gap-2">
+                {filteredInventory.map((pet: any) => (
+              <div key={pet.instanceId} className={`flex items-center gap-4 p-3 rounded-2xl border-2 transition-all relative overflow-hidden ${pet.instanceId === activePetId ? `${RARITY_STYLES[pet.rarity as Rarity].border} bg-indigo-500/5 shadow-[0_0_15px_rgba(99,102,241,0.1)]` : `border-zinc-900 bg-zinc-900/40`}`}>
+                <div className={`absolute inset-0 opacity-10 ${RARITY_STYLES[pet.rarity as Rarity].pattern}`} />
+                {pet.evolutionStage > 0 && (
+                   <div className={`absolute inset-0 opacity-10 pointer-events-none ${pet.evolutionStage === 2 ? 'bg-amber-500' : 'bg-yellow-400'} blur-xl`} />
+                )}
+                
+                <div className={`w-14 h-14 rounded-xl flex items-center justify-center relative shadow-lg shrink-0 border-2 ${RARITY_STYLES[pet.rarity as Rarity].border} ${
                   pet.id === 'slime' ? 'bg-green-600' : 
                   pet.id === 'dragon' ? 'bg-red-600' : 
                   pet.id === 'cat' ? 'bg-orange-600' : 
@@ -2668,23 +3504,31 @@ function PetTab({
                   pet.id === 'owl' ? 'bg-indigo-600' : 
                   'bg-yellow-600'
                 }`}>
-                  <span className="text-2xl drop-shadow-md">{pet.emoji}</span>
+                  <span className="text-2xl drop-shadow-md z-10">{pet.emoji}</span>
                   {pet.rarity !== 'common' && (
-                    <div className={`absolute -top-1 -right-1 w-4 h-4 rounded-full border-2 border-zinc-900 ${rarityColor(pet.rarity).replace('text-', 'bg-')}`} />
+                    <div className={`absolute -top-1 -right-1 w-4 h-4 rounded-full border-2 border-zinc-900 z-20 ${rarityColor(pet.rarity).replace('text-', 'bg-')}`} />
+                  )}
+                  {pet.evolutionStage > 0 && (
+                    <div className="absolute -bottom-1 -left-1 flex gap-0.5 bg-black/80 p-0.5 rounded-full px-1 border border-white/10 z-20">
+                       {[...Array(pet.evolutionStage)].map((_, i) => (
+                         <div key={i} className="w-1.5 h-1.5 bg-amber-400 rounded-full animate-pulse" />
+                       ))}
+                    </div>
                   )}
                 </div>
                 
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 mb-1">
+                <div className="flex-1 min-w-0 z-10">
+                  <div className="flex items-center gap-2 mb-0.5">
                     <h4 className="text-white font-black text-xs uppercase truncate italic">{pet.name}</h4>
                     <span className="text-[9px] text-zinc-500 font-bold ml-auto shrink-0">LV {pet.level}</span>
                   </div>
-                  <div className="flex flex-wrap gap-1.5 mb-1">
-                    <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded bg-black/40 ${rarityColor(pet.rarity)}`}>{pet.rarity}</span>
-                    {pet.evolutionStage > 0 && (
-                      <span className="text-indigo-400 text-[8px] font-black uppercase px-1.5 py-0.5 rounded bg-indigo-500/10">S{pet.evolutionStage}</span>
-                    )}
+                  <div className="flex items-center gap-2">
+                    <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded ${rarityColor(pet.rarity).replace('text-', 'bg-').replace('-400', '-900/40')} ${rarityColor(pet.rarity)} border border-current opacity-70`}>
+                      {pet.rarity}
+                    </span>
+                    <span className="text-[8px] text-zinc-600 font-black uppercase italic">Stage {pet.evolutionStage}</span>
                   </div>
+                </div>
                   {/* Ability Preview */}
                   {(() => {
                     const catalog = PET_CATALOG.find(pc => pc.id === pet.id);
@@ -2698,9 +3542,8 @@ function PetTab({
                     }
                     return null;
                   })()}
-                </div>
 
-                <div className="flex flex-col gap-1 shrink-0">
+                  <div className="flex flex-col gap-1 shrink-0">
                   {pet.instanceId !== activePetId ? (
                     <button 
                       onClick={() => selectPet(pet.instanceId)}
@@ -2722,9 +3565,9 @@ function PetTab({
                     <span className="text-[10px] font-black">{formatNumber(getPetUpgradeCost(pet))}</span>
                   </button>
                   {pet.level >= 10 && pet.evolutionStage < 2 && (
-                    <button
-                      onClick={() => setEvolvingPetId(pet.instanceId)}
-                      className="px-3 py-1 rounded text-[9px] font-black uppercase bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500 hover:text-white transition-all"
+                    <button 
+                      onClick={() => setSubTab('evolution')}
+                      className="px-3 py-1 rounded text-[9px] font-black uppercase bg-amber-500/20 text-amber-500 hover:bg-amber-500 hover:text-white transition-all border border-amber-500/30"
                     >
                       ASCEND
                     </button>
@@ -2734,8 +3577,238 @@ function PetTab({
             ))}
           </div>
         </div>
+      </div>
+    )}
+
+      {subTab === 'equipment' && (
+        <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
+          <div className="flex justify-between items-center mb-1">
+            <h3 className="text-white font-black uppercase text-xs italic tracking-tight">Equipped Items</h3>
+            <span className="text-[9px] text-zinc-500 font-bold uppercase">{equipment.length} Items Owned</span>
+          </div>
+
+            <div className="flex-1 overflow-y-auto pr-1 pb-16 custom-scrollbar">
+              <div className="space-y-6">
+                <div>
+                  <div className="grid grid-cols-4 gap-2 mb-6">
+                    {(['weapon', 'armor', 'helmet', 'accessory'] as EquipmentSlot[]).map(slot => {
+                      const eqId = equipped[slot];
+                      const item = equipment.find(e => e.instanceId === eqId);
+                      return (
+                        <div key={slot} className="flex flex-col gap-1 items-center">
+                           <div 
+                              onClick={() => item && setSelectedItem(item)}
+                              className={`w-full aspect-square rounded-2xl border-2 flex items-center justify-center relative overflow-hidden transition-all cursor-pointer ${item ? `${RARITY_STYLES[item.rarity].border} ${RARITY_STYLES[item.rarity].bg} active:scale-95` : 'border-zinc-800 bg-zinc-900 opacity-40 cursor-default'}`}
+                           >
+                              {item ? (
+                                <>
+                                  <span className="text-2xl drop-shadow-md z-10">{item.emoji}</span>
+                                  <div className={`absolute inset-0 opacity-40 ${RARITY_STYLES[item.rarity].pattern} animate-pulse`} />
+                                  {item.rarity === 'legendary' && (
+                                    <div className="absolute inset-0 bg-gradient-to-tr from-transparent via-white/10 to-transparent animate-[shimmer_2s_infinite]" />
+                                  )}
+                                </>
+                              ) : (
+                                <div className="text-zinc-700 font-black text-[8px] uppercase">{slot}</div>
+                              )}
+                              {item && (
+                                <div 
+                                  onClick={(e) => { e.stopPropagation(); unequipItem(slot); }}
+                                  className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white rounded-full flex items-center justify-center cursor-pointer hover:bg-red-400 z-20 scale-75"
+                                >
+                                  ✕
+                                </div>
+                              )}
+                           </div>
+                           <span className="text-[7px] font-black uppercase text-zinc-600">{slot}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="h-px bg-zinc-900 mb-6" />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3">
+                  {equipment.length === 0 && (
+                    <div className="text-center py-12 opacity-20 italic text-[10px] font-black uppercase">Inventory Empty</div>
+                  )}
+                  {equipment
+                    .sort((a,b) => {
+                       const aEq = Object.values(equipped).includes(a.instanceId);
+                       const bEq = Object.values(equipped).includes(b.instanceId);
+                       if (aEq && !bEq) return -1;
+                       if (!aEq && bEq) return 1;
+                       const rarityRank = { legendary: 4, epic: 3, rare: 2, common: 1 };
+                       return rarityRank[b.rarity] - rarityRank[a.rarity];
+                    })
+                    .map(item => {
+                      const isItemEquipped = Object.values(equipped).includes(item.instanceId);
+                      const isSlotOccupied = equipped[item.slot] !== null;
+
+                      return (
+                        <div 
+                          key={item.instanceId} 
+                          onClick={() => setSelectedItem(item)}
+                          className={`bg-zinc-900/40 border-2 ${RARITY_STYLES[item.rarity].border} p-3 rounded-2xl flex items-center gap-4 group hover:brightness-110 transition-all cursor-pointer active:scale-98 relative overflow-hidden ${isItemEquipped ? 'ring-2 ring-indigo-500 ring-inset ring-offset-2 ring-offset-black' : ''}`}
+                        >
+                          <div className={`absolute inset-0 opacity-5 ${RARITY_STYLES[item.rarity].pattern}`} />
+                          
+                          {isItemEquipped && (
+                            <div className="absolute top-0 right-0 bg-indigo-500 text-white text-[7px] font-black uppercase px-2 py-0.5 rounded-bl-lg z-20">
+                              Equipped
+                            </div>
+                          )}
+
+                          <div className={`w-12 h-12 rounded-xl flex items-center justify-center relative shadow-lg shrink-0 ${RARITY_STYLES[item.rarity].bg} border-2 ${RARITY_STYLES[item.rarity].border} z-10`}>
+                             <span className="text-2xl">{item.emoji}</span>
+                             <div className={`absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full border border-zinc-900 ${rarityColor(item.rarity).replace('text-', 'bg-')}`} />
+                          </div>
+
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 mb-0.5">
+                              <h4 className="text-white font-black text-xs uppercase truncate italic">{item.name}</h4>
+                              <span className="text-[8px] text-zinc-600 font-bold uppercase ml-auto">LV {item.level} • {item.slot}</span>
+                            </div>
+                            <div className="flex flex-wrap gap-x-2 gap-y-0.5">
+                              {Object.entries(item.stats).map(([stat, val]) => {
+                                const rMult = rarityMult(item.rarity);
+                                const lMult = Math.pow(1.1, item.level - 1);
+                                const calcVal = (val as number) * rMult * lMult;
+                                
+                                return (
+                                  <span key={stat} className="text-[8px] font-black flex items-center gap-0.5 text-zinc-500">
+                                     {stat === 'damage' ? 'ATK' : stat === 'health' ? 'HP' : stat === 'regen' ? 'REG' : stat === 'critChance' ? 'CRIT' : stat === 'goldMult' ? 'GOLD' : 'SPD'}
+                                     <span className={calcVal > 0 ? 'text-green-500' : 'text-red-500'}>
+                                       {calcVal > 0 ? '+' : ''}{stat === 'critChance' ? `${(calcVal * 100).toFixed(1)}%` : Math.floor(calcVal)}
+                                     </span>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col gap-1 z-10">
+                            <button 
+                              onClick={(e) => { 
+                                e.stopPropagation(); 
+                                if (isItemEquipped) {
+                                  unequipItem(item.slot);
+                                } else {
+                                  equipItem(item.instanceId);
+                                }
+                              }}
+                              className={`px-3 py-1.5 text-[8px] font-black uppercase rounded-lg shadow-sm transition-all ${
+                                isItemEquipped 
+                                  ? 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700' 
+                                  : isSlotOccupied 
+                                    ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                                    : 'bg-indigo-500 hover:bg-indigo-400 text-white'
+                              }`}
+                            >
+                              {isItemEquipped ? 'Unequip' : isSlotOccupied ? 'Swap' : 'Equip'}
+                            </button>
+                            <button 
+                              onClick={(e) => { e.stopPropagation(); upgradeEquipment(item.instanceId); }}
+                              disabled={gold < Math.floor(1000 * Math.pow(1.5, item.level - 1) * rarityMult(item.rarity))}
+                              className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 text-white text-[8px] font-black uppercase rounded-lg border border-zinc-700 transition-all"
+                            >
+                              Up ({formatNumber(Math.floor(1000 * Math.pow(1.5, item.level - 1) * rarityMult(item.rarity)))})
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* Equipment Details Modal */}
+      {selectedItem && (
+        <div className="absolute inset-x-[-16px] inset-y-[-16px] z-[60] bg-black/95 backdrop-blur-xl flex flex-col items-center justify-center p-8">
+           <div className={`w-full max-w-xs bg-zinc-900 border-2 rounded-3xl overflow-hidden shadow-2xl ${RARITY_STYLES[selectedItem.rarity].border}`}>
+             <div className={`p-8 flex flex-col items-center relative overflow-hidden ${RARITY_STYLES[selectedItem.rarity].bg}`}>
+               <div className="absolute inset-0 bg-gradient-to-b from-transparent to-zinc-900 z-10" />
+               <div className={`absolute inset-0 opacity-10 ${RARITY_STYLES[selectedItem.rarity].pattern} animate-pulse`} />
+               {selectedItem.rarity === 'legendary' && (
+                 <div className="absolute inset-0 bg-gradient-to-tr from-transparent via-white/5 to-transparent animate-[shimmer_3s_infinite] z-0" />
+               )}
+               <motion.div 
+                 initial={{ scale: 0.5, rotate: -20, opacity: 0 }}
+                 animate={{ scale: 1, rotate: 0, opacity: 1 }}
+                 className="text-7xl mb-4 relative z-10 drop-shadow-[0_0_20px_rgba(255,255,255,0.3)]"
+               >
+                 {selectedItem.emoji}
+               </motion.div>
+               <h3 className="text-white font-black text-2xl uppercase italic text-center leading-none relative z-10">{selectedItem.name}</h3>
+               <div className={`mt-2 px-3 py-1 rounded-full text-[10px] font-black uppercase border relative z-10 ${rarityColor(selectedItem.rarity)} border-current bg-black/20`}>
+                 {selectedItem.rarity}
+               </div>
+             </div>
+
+             <div className="p-6">
+                <div className="grid grid-cols-2 gap-4 mb-6">
+                   <div className="bg-black/40 p-3 rounded-2xl border border-zinc-800 flex flex-col items-center">
+                      <span className="text-zinc-500 text-[8px] font-black uppercase mb-1">Level</span>
+                      <span className="text-white font-mono text-lg">{selectedItem.level}</span>
+                   </div>
+                   <div className="bg-black/40 p-3 rounded-2xl border border-zinc-800 flex flex-col items-center">
+                      <span className="text-zinc-500 text-[8px] font-black uppercase mb-1">Slot</span>
+                      <span className="text-white font-black text-xs uppercase italic">{selectedItem.slot}</span>
+                   </div>
+                </div>
+
+                <div className="space-y-3 mb-8">
+                   <div className="text-zinc-500 text-[9px] font-black uppercase tracking-widest border-b border-zinc-800 pb-1 mb-2">Calculated Stats</div>
+                   {Object.entries(selectedItem.stats).map(([stat, val]) => {
+                      const rMult = rarityMult(selectedItem.rarity);
+                      const lMult = Math.pow(1.1, selectedItem.level - 1);
+                      const calcVal = (val as number) * rMult * lMult;
+                      return (
+                        <div key={stat} className="flex justify-between items-center">
+                           <span className="text-zinc-400 text-[10px] font-bold uppercase">{stat === 'damage' ? 'Base Attack' : stat === 'health' ? 'Extra Health' : stat === 'regen' ? 'Health Regen' : stat === 'critChance' ? 'Crit Chance' : stat === 'goldMult' ? 'Gold Mastery' : 'Agility Boost'}</span>
+                           <span className={`font-black text-sm ${calcVal > 0 ? 'text-green-400' : 'text-red-400'}`}>
+                             {calcVal > 0 ? '+' : ''}{stat === 'critChance' ? `${(calcVal * 100).toFixed(1)}%` : Math.floor(calcVal)}
+                           </span>
+                        </div>
+                      );
+                   })}
+                </div>
+
+                <div className="flex gap-2">
+                   <button 
+                     onClick={() => {
+                        Object.values(equipped).includes(selectedItem.instanceId) 
+                          ? unequipItem(selectedItem.slot) 
+                          : equipItem(selectedItem.instanceId);
+                        setSelectedItem(null);
+                     }}
+                     className={`flex-1 py-3 rounded-xl font-black uppercase text-xs shadow-lg transition-all ${
+                       Object.values(equipped).includes(selectedItem.instanceId) 
+                         ? 'bg-zinc-800 text-zinc-400' 
+                         : equipped[selectedItem.slot as EquipmentSlot] !== null
+                           ? 'bg-amber-600 text-white'
+                           : 'bg-indigo-600 text-white active:translate-y-1'
+                     }`}
+                   >
+                      {Object.values(equipped).includes(selectedItem.instanceId) 
+                        ? 'Unequip' 
+                        : (equipped[selectedItem.slot as EquipmentSlot] !== null ? 'Swap Gear' : 'Equip Gear')}
+                   </button>
+                   <button 
+                     onClick={() => setSelectedItem(null)}
+                     className="px-6 py-3 bg-zinc-800 text-zinc-500 rounded-xl font-black uppercase text-xs"
+                   >
+                     Close
+                   </button>
+                </div>
+             </div>
+           </div>
+        </div>
       )}
     </div>
+  </div>
   );
 }
 

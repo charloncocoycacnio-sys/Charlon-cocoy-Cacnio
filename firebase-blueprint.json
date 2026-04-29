@@ -27,15 +27,45 @@
               "instanceId": { "type": "string" },
               "name": { "type": "string" },
               "level": { "type": "number" },
+              "abilityLevel": { "type": "number" },
               "evolutionStage": { "type": "number" },
               "type": { "type": "string" },
               "baseValue": { "type": "number" },
               "rarity": { "type": "string" },
-              "owned": { "type": "boolean" }
+              "owned": { "type": "boolean" },
+              "abilityName": { "type": "string" },
+              "abilityCooldown": { "type": "number" },
+              "abilityDuration": { "type": "number" }
             }
           }
         },
         "activePetId": { "type": "string" },
+        "equipment": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "instanceId": { "type": "string" },
+              "name": { "type": "string" },
+              "emoji": { "type": "string" },
+              "slot": { "type": "string" },
+              "rarity": { "type": "string" },
+              "level": { "type": "number" },
+              "stats": { "type": "object" },
+              "owned": { "type": "boolean" }
+            }
+          }
+        },
+        "equipped": {
+          "type": "object",
+          "properties": {
+            "weapon": { "type": "string" },
+            "armor": { "type": "string" },
+            "helmet": { "type": "string" },
+            "accessory": { "type": "string" }
+          }
+        },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["gold", "stage", "enemiesKilled", "playerEvolution", "upgrades", "pets", "updatedAt"]

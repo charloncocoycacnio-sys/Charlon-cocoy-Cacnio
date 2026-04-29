@@ -29,31 +29,28 @@ service cloud.firestore {
 
     // Role check: Mandatory verification for standard write operations
     function isEmailVerified() {
-       return request.auth.token.email_verified == true;
+       return isSignedIn() && (request.auth.token.email_verified == true || request.auth.token.firebase.sign_in_provider == 'google.com');
     }
 
     // --- Validation Blueprints ---
     function isValidUserProgress(data) {
-      return data.keys().hasAll(['gold', 'stage', 'enemiesKilled', 'playerEvolution', 'upgrades', 'pets', 'activePetId', 'updatedAt'])
-        && data.keys().size() == 8
+      return data.keys().hasAll(['gold', 'stage', 'enemiesKilled', 'playerEvolution', 'upgrades', 'pets', 'activePetId', 'equipment', 'equipped', 'updatedAt'])
         && data.gold is number && data.gold >= 0
         && data.stage is number && data.stage >= 1
         && data.enemiesKilled is number && data.enemiesKilled >= 0
         && data.playerEvolution is number && data.playerEvolution >= 0
         && data.upgrades is map
-        && data.upgrades.attack is number
-        && data.upgrades.health is number
-        && data.upgrades.regen is number
-        && data.upgrades.crit is number
         && data.pets is list
         && (data.activePetId == null || data.activePetId is string)
+        && data.equipment is list
+        && data.equipped is map
         && data.updatedAt == request.time;
     }
 
     match /users/{userId} {
-      allow get: if isOwner(userId);
-      allow create: if isOwner(userId) && isValidUserProgress(incoming());
-      allow update: if isOwner(userId) && isValidUserProgress(incoming());
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create: if isOwner(userId) && isValidId(userId) && isEmailVerified() && isValidUserProgress(incoming());
+      allow update: if isOwner(userId) && isValidId(userId) && isEmailVerified() && isValidUserProgress(incoming());
       // No delete allowed for progress
     }
   }
